@@ -72,11 +72,12 @@ const (
 	FLAG_IGNORE_SLICE_ORDER
 )
 
-// pointerVisit identifies a pair on the current comparison path. Tracking
+// referenceVisit identifies a pair on the current comparison path. Tracking
 // pairs, rather than individual pointers, preserves comparisons of shared nodes.
-type pointerVisit struct {
-	a, b uintptr
-	typ  reflect.Type
+type referenceVisit struct {
+	a, b       uintptr
+	typ        reflect.Type
+	aLen, bLen int
 }
 
 type cmp struct {
@@ -84,7 +85,7 @@ type cmp struct {
 	buff        []string
 	floatFormat string
 	flag        map[byte]bool
-	active      map[pointerVisit]bool
+	active      map[referenceVisit]bool
 }
 
 var errorType = reflect.TypeOf((*error)(nil)).Elem()
@@ -193,15 +194,20 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		return
 	}
 
-	// A repeated pointer pair closes a cycle already being compared. Remove it
+	// A repeated reference pair closes a cycle already being compared. Remove it
 	// on return so shared nodes still report differences on every acyclic path.
-	if aKind == reflect.Ptr {
-		visit := pointerVisit{a.Pointer(), b.Pointer(), aType}
+	switch aKind {
+	case reflect.Ptr, reflect.Map, reflect.Slice:
+		visit := referenceVisit{a: a.Pointer(), b: b.Pointer(), typ: aType}
+		if aKind == reflect.Slice {
+			// Slices sharing a starting address can expose different elements.
+			visit.aLen, visit.bLen = a.Len(), b.Len()
+		}
 		if c.active[visit] {
 			return
 		}
 		if c.active == nil {
-			c.active = make(map[pointerVisit]bool)
+			c.active = make(map[referenceVisit]bool)
 		}
 		c.active[visit] = true
 		defer delete(c.active, visit)

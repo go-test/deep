@@ -1,8 +1,10 @@
 package deep_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"reflect"
@@ -1765,6 +1767,34 @@ func TestSignedZero(t *testing.T) {
 				t.Error("positive and negative zero should be equal:", diff)
 			}
 		})
+	}
+}
+
+func TestContainerCycles(t *testing.T) {
+	oldDepth, oldLogErrors, oldLogOutput := deep.MaxDepth, deep.LogErrors, log.Writer()
+	t.Cleanup(func() {
+		deep.MaxDepth, deep.LogErrors = oldDepth, oldLogErrors
+		log.SetOutput(oldLogOutput)
+	})
+	deep.MaxDepth, deep.LogErrors = 12, true
+	var messages bytes.Buffer
+	log.SetOutput(&messages)
+
+	leftMap, rightMap := map[string]any{"value": 1}, map[string]any{"value": 2}
+	leftMap["self"], rightMap["self"] = leftMap, rightMap
+	if got, want := deep.Equal(leftMap, rightMap), []string{"map[value]: 1 != 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("map cycle diff = %q, want %q", got, want)
+	}
+
+	leftSlice, rightSlice := make([]any, 2), make([]any, 2)
+	leftSlice[0], rightSlice[0] = leftSlice[:1], rightSlice
+	leftSlice[1], rightSlice[1] = 1, 1
+	if got, want := deep.Equal(leftSlice, rightSlice), []string{"slice[0].slice[1]: <no value> != 1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("slice cycle diff = %q, want %q", got, want)
+	}
+
+	if messages.Len() != 0 {
+		t.Errorf("unexpected comparison log: %s", &messages)
 	}
 }
 

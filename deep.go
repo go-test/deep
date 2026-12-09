@@ -100,8 +100,6 @@ var errorType = reflect.TypeOf((*error)(nil)).Elem()
 // When comparing a struct, if a field has the tag `deep:"-"` then it will be
 // ignored.
 func Equal(a, b interface{}, flags ...interface{}) []string {
-	aVal := reflect.ValueOf(a)
-	bVal := reflect.ValueOf(b)
 	c := &cmp{
 		diff:        []string{},
 		buff:        []string{},
@@ -113,20 +111,34 @@ func Equal(a, b interface{}, flags ...interface{}) []string {
 	}
 	if a == nil && b == nil {
 		return nil
-	} else if a == nil && b != nil {
-		c.saveDiff("<nil pointer>", b)
-	} else if a != nil && b == nil {
-		c.saveDiff(a, "<nil pointer>")
 	}
-	if len(c.diff) > 0 {
+	if a == nil || b == nil {
+		if a == nil {
+			a, b = nilDiffValues(b)
+		} else {
+			b, a = nilDiffValues(a)
+		}
+		c.saveDiff(a, b)
 		return c.diff
 	}
 
-	c.equals(aVal, bVal, 0)
+	c.equals(reflect.ValueOf(a), reflect.ValueOf(b), 0)
 	if len(c.diff) > 0 {
 		return c.diff // diffs
 	}
 	return nil // no diffs
+}
+
+func nilDiffValues(other interface{}) (string, interface{}) {
+	v := reflect.ValueOf(other)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+		if v.IsZero() {
+			return "<nil>", fmt.Sprintf("(%T)(nil)", other)
+		}
+	}
+	// Keep the existing diagnostic when the other value is non-nil.
+	return "<nil pointer>", other
 }
 
 func (c *cmp) equals(a, b reflect.Value, level int) {

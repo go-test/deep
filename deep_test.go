@@ -1991,6 +1991,31 @@ func TestSliceOrderMaxDiff(t *testing.T) {
 	}
 }
 
+func TestTypedNilDiff(t *testing.T) {
+	type names []string
+	for _, test := range []struct {
+		value interface{}
+		want  string
+	}{
+		{(*int)(nil), "(*int)(nil)"},
+		{error((*net.OpError)(nil)), "(*net.OpError)(nil)"},
+		{names(nil), "(deep_test.names)(nil)"},
+		{map[string]int(nil), "(map[string]int)(nil)"},
+		{(chan int)(nil), "(chan int)(nil)"},
+		{(func())(nil), "(func())(nil)"},
+		{unsafe.Pointer(nil), "(unsafe.Pointer)(nil)"},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			if got, want := deep.Equal(nil, test.value), []string{"<nil> != " + test.want}; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if got, want := deep.Equal(test.value, nil), []string{test.want + " != <nil>"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestComplexSignedZeroPrecision(t *testing.T) {
 	defaultFloatPrecision := deep.FloatPrecision
 	deep.FloatPrecision = 3

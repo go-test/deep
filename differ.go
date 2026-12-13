@@ -284,7 +284,6 @@ func (d Differ) diff(a, b any) Diff {
 			b, a = nilDiffValues(a)
 		}
 		c.saveDiff(a, b)
-		return c.diff
 	} else {
 		c.equals(aVal, bVal, 0) // full diff
 	}

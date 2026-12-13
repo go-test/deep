@@ -73,11 +73,12 @@ const (
 	FLAG_IGNORE_SLICE_ORDER
 )
 
-// pointerVisit identifies a pair on the current comparison path. Tracking
+// referenceVisit identifies a pair on the current comparison path. Tracking
 // pairs, rather than individual pointers, preserves comparisons of shared nodes.
-type pointerVisit struct {
-	a, b uintptr
-	typ  reflect.Type
+type referenceVisit struct {
+	a, b       uintptr
+	typ        reflect.Type
+	aLen, bLen int
 }
 
 type cmp struct {
@@ -85,7 +86,7 @@ type cmp struct {
 	buff        []string
 	floatFormat string
 	conf        Differ
-	active      map[pointerVisit]bool
+	active      map[referenceVisit]bool
 }
 
 var errorType = reflect.TypeFor[error]() // https://blog.carlana.net/post/2024/golang-reflect-type-for/
@@ -116,6 +117,18 @@ func hasFlag(flags []any, flag byte) bool {
 		v, ok := i.(byte)
 		return ok && v == flag
 	})
+}
+
+func nilDiffValues(other interface{}) (string, interface{}) {
+	v := reflect.ValueOf(other)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+		if v.IsZero() {
+			return "<nil>", fmt.Sprintf("(%T)(nil)", other)
+		}
+	}
+	// Keep the existing diagnostic when the other value is non-nil.
+	return "<nil pointer>", other
 }
 
 func (c *cmp) equals(a, b reflect.Value, level int) {
@@ -182,15 +195,20 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		return
 	}
 
-	// A repeated pointer pair closes a cycle already being compared. Remove it
+	// A repeated reference pair closes a cycle already being compared. Remove it
 	// on return so shared nodes still report differences on every acyclic path.
-	if aKind == reflect.Ptr {
-		visit := pointerVisit{a.Pointer(), b.Pointer(), aType}
+	switch aKind {
+	case reflect.Ptr, reflect.Map, reflect.Slice:
+		visit := referenceVisit{a: a.Pointer(), b: b.Pointer(), typ: aType}
+		if aKind == reflect.Slice {
+			// Slices sharing a starting address can expose different elements.
+			visit.aLen, visit.bLen = a.Len(), b.Len()
+		}
 		if c.active[visit] {
 			return
 		}
 		if c.active == nil {
-			c.active = make(map[pointerVisit]bool)
+			c.active = make(map[referenceVisit]bool)
 		}
 		c.active[visit] = true
 		defer delete(c.active, visit)
@@ -447,6 +465,18 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		if aval != bval {
 			c.saveDiff(a.Float(), b.Float())
 		}
+	case reflect.Complex64, reflect.Complex128:
+		// Compare real and imaginary parts like floats.
+		aval, bval := a.Complex(), b.Complex()
+		if aval == bval {
+			return
+		}
+		if (real(aval) != real(bval) &&
+			fmt.Sprintf(c.floatFormat, real(aval)) != fmt.Sprintf(c.floatFormat, real(bval))) ||
+			(imag(aval) != imag(bval) &&
+				fmt.Sprintf(c.floatFormat, imag(aval)) != fmt.Sprintf(c.floatFormat, imag(bval))) {
+			c.saveDiff(aval, bval)
+		}
 	case reflect.Bool:
 		if a.Bool() != b.Bool() {
 			c.saveDiff(a.Bool(), b.Bool())
@@ -502,6 +532,9 @@ func (c *cmp) saveDiff(aval, bval any) {
 
 func (c *cmp) cmpMapValueCounts(am, bm map[any]int, a2b bool) {
 	for v := range am {
+		if len(c.diff) >= MaxDiff {
+			return
+		}
 		aCount, _ := am[v]
 		bCount, _ := bm[v]
 

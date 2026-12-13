@@ -1,8 +1,10 @@
 package deep_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"reflect"
@@ -116,6 +118,35 @@ func TestUintptrStructField(t *testing.T) {
 	type value struct{ Handle uintptr }
 	if diff := deep.Equal(value{1}, value{2}); len(diff) != 1 || diff[0] != "Handle: 1 != 2" {
 		t.Fatalf("different uintptr fields: %v", diff)
+	}
+}
+
+func TestComplex(t *testing.T) {
+	if diff := deep.Equal(complex128(1+2i), complex128(1+2i)); diff != nil {
+		t.Error("should be equal:", diff)
+	}
+	if diff := deep.Equal(complex128(1+2i), complex128(3+2i)); len(diff) != 1 || diff[0] != "(1+2i) != (3+2i)" {
+		t.Error("different real parts:", diff)
+	}
+	if diff := deep.Equal(complex64(1+2i), complex64(1+5i)); len(diff) != 1 || diff[0] != "(1+2i) != (1+5i)" {
+		t.Error("different imaginary parts:", diff)
+	}
+
+	type signal struct{ Phase complex128 }
+	if diff := deep.Equal(signal{1 + 2i}, signal{1 - 2i}); len(diff) != 1 || diff[0] != "Phase: (1+2i) != (1-2i)" {
+		t.Error("different struct fields:", diff)
+	}
+
+	negativeZero := math.Copysign(0, -1)
+	if diff := deep.Equal(complex(0, 0), complex(negativeZero, negativeZero)); diff != nil {
+		t.Error("positive and negative zero parts should be equal:", diff)
+	}
+
+	defaultFloatPrecision := deep.FloatPrecision
+	deep.FloatPrecision = 6
+	defer func() { deep.FloatPrecision = defaultFloatPrecision }()
+	if diff := deep.Equal(complex(1.1234561, 1.1234561), complex(1.1234562, 1.1234562)); diff != nil {
+		t.Error("parts equal at FloatPrecision should be equal:", diff)
 	}
 }
 
@@ -1739,6 +1770,34 @@ func TestSignedZero(t *testing.T) {
 	}
 }
 
+func TestContainerCycles(t *testing.T) {
+	oldDepth, oldLogErrors, oldLogOutput := deep.MaxDepth, deep.LogErrors, log.Writer()
+	t.Cleanup(func() {
+		deep.MaxDepth, deep.LogErrors = oldDepth, oldLogErrors
+		log.SetOutput(oldLogOutput)
+	})
+	deep.MaxDepth, deep.LogErrors = 12, true
+	var messages bytes.Buffer
+	log.SetOutput(&messages)
+
+	leftMap, rightMap := map[string]any{"value": 1}, map[string]any{"value": 2}
+	leftMap["self"], rightMap["self"] = leftMap, rightMap
+	if got, want := deep.Equal(leftMap, rightMap), []string{"map[value]: 1 != 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("map cycle diff = %q, want %q", got, want)
+	}
+
+	leftSlice, rightSlice := make([]any, 2), make([]any, 2)
+	leftSlice[0], rightSlice[0] = leftSlice[:1], rightSlice
+	leftSlice[1], rightSlice[1] = 1, 1
+	if got, want := deep.Equal(leftSlice, rightSlice), []string{"slice[0].slice[1]: <no value> != 1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("slice cycle diff = %q, want %q", got, want)
+	}
+
+	if messages.Len() != 0 {
+		t.Errorf("unexpected comparison log: %s", &messages)
+	}
+}
+
 func TestPointerCycles(t *testing.T) {
 	oldDepth := deep.MaxDepth
 	deep.MaxDepth = 0
@@ -1837,5 +1896,165 @@ func TestPointerCycleWithNilPointersAreZero(t *testing.T) {
 	b.Value = 1
 	if diff := deep.Equal(a, b); len(diff) == 0 {
 		t.Error("nil and nonzero cyclic value must differ")
+	}
+}
+
+func TestSliceOrderMaxDiff(t *testing.T) {
+	originalMaxDiff := deep.MaxDiff
+	defer func() { deep.MaxDiff = originalMaxDiff }()
+
+	type record struct {
+		Label  string
+		Values []int
+	}
+	for _, test := range []struct {
+		name      string
+		limit     int
+		a, b      interface{}
+		ordered   bool
+		wantCount int
+		wantDiff  []string
+	}{
+		{
+			name: "default limit", limit: 10, wantCount: 10,
+			a: []int{1, 2, 3, 4, 5, 6, 7, 8},
+			b: []int{9, 10, 11, 12, 13, 14, 15, 16},
+		},
+		{
+			name: "limit one", limit: 1, wantCount: 1,
+			a: []int{1, 2, 3}, b: []int{4, 5, 6},
+		},
+		{
+			name: "left only", limit: 2, wantCount: 2,
+			a: []int{1, 2, 3, 4}, b: []int{},
+		},
+		{
+			name: "right only", limit: 2, wantCount: 2,
+			a: []int{}, b: []int{1, 2, 3, 4},
+		},
+		{
+			name: "reverse pass shares limit", limit: 2, wantCount: 2,
+			a: []int{1, 1}, b: []int{2, 3},
+		},
+		{
+			name: "earlier field shares limit", limit: 2, wantCount: 2,
+			a: record{"a", []int{1, 2, 3}},
+			b: record{"b", []int{4, 5, 6}},
+		},
+		{
+			name: "equal reordered duplicates", limit: 1, wantCount: 0,
+			a: []int{1, 2, 1}, b: []int{2, 1, 1},
+		},
+		{
+			name: "below limit multiplicities", limit: 10, wantCount: 3,
+			a: []int{1, 1}, b: []int{2, 3},
+			wantDiff: []string{
+				"(unordered) slice[]=1: value count: 2 != 0",
+				"(unordered) slice[]=2: value count: 0 != 1",
+				"(unordered) slice[]=3: value count: 0 != 1",
+			},
+		},
+		{
+			name: "ordered control", limit: 2, ordered: true, wantCount: 2,
+			a: []int{1, 2, 3}, b: []int{4, 5, 6},
+		},
+		{
+			name: "zero retains unordered behavior", limit: 0, wantCount: 0,
+			a: []int{1, 2, 3}, b: []int{4, 5, 6},
+		},
+		{
+			name: "negative retains unordered behavior", limit: -1, wantCount: 0,
+			a: []int{1, 2, 3}, b: []int{4, 5, 6},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			deep.MaxDiff = test.limit
+			var diff []string
+			if test.ordered {
+				diff = deep.Equal(test.a, test.b)
+			} else {
+				diff = deep.Equal(test.a, test.b, deep.FLAG_IGNORE_SLICE_ORDER)
+			}
+			if len(diff) != test.wantCount {
+				t.Fatalf("got %d diffs, want %d: %v", len(diff), test.wantCount, diff)
+			}
+			if test.wantCount == 0 && diff != nil {
+				t.Fatalf("equal values returned a non-nil diff: %v", diff)
+			}
+			if test.wantDiff != nil {
+				sort.Strings(diff)
+				if !reflect.DeepEqual(diff, test.wantDiff) {
+					t.Errorf("got %v, want %v", diff, test.wantDiff)
+				}
+			}
+		})
+	}
+}
+
+func TestTypedNilDiff(t *testing.T) {
+	type names []string
+	for _, test := range []struct {
+		value interface{}
+		want  string
+	}{
+		{(*int)(nil), "(*int)(nil)"},
+		{error((*net.OpError)(nil)), "(*net.OpError)(nil)"},
+		{names(nil), "(deep_test.names)(nil)"},
+		{map[string]int(nil), "(map[string]int)(nil)"},
+		{(chan int)(nil), "(chan int)(nil)"},
+		{(func())(nil), "(func())(nil)"},
+		{unsafe.Pointer(nil), "(unsafe.Pointer)(nil)"},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			if got, want := deep.Equal(nil, test.value), []string{"<nil> != " + test.want}; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if got, want := deep.Equal(test.value, nil), []string{test.want + " != <nil>"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestComplexSignedZeroPrecision(t *testing.T) {
+	defaultFloatPrecision := deep.FloatPrecision
+	deep.FloatPrecision = 3
+	defer func() { deep.FloatPrecision = defaultFloatPrecision }()
+
+	negativeZero := math.Copysign(0, -1)
+	for _, test := range []struct {
+		name  string
+		a, b  complex128
+		equal bool
+	}{
+		{"real signed zero", complex(negativeZero, 1.00001), complex(0, 1.00002), true},
+		{"imaginary signed zero", complex(1.00001, negativeZero), complex(1.00002, 0), true},
+		{"both signed zeros", complex(negativeZero, negativeZero), 0, true},
+		{"exact real component", complex(2, 1.00001), complex(2, 1.00002), true},
+		{"exact imaginary component", complex(1.00001, 2), complex(1.00002, 2), true},
+		{"different real component", complex(0, 1.00001), complex(0.01, 1.00002), false},
+		{"different imaginary component", complex(1.00001, 0), complex(1.00002, 0.01), false},
+		{"real signed zero with different imaginary component", complex(negativeZero, 1), complex(0, 2), false},
+		{"imaginary signed zero with different real component", complex(1, negativeZero), complex(2, 0), false},
+	} {
+		for _, bits := range []int{64, 128} {
+			t.Run(fmt.Sprintf("complex%d/%s", bits, test.name), func(t *testing.T) {
+				var a, b interface{} = test.a, test.b
+				if bits == 64 {
+					a, b = complex64(test.a), complex64(test.b)
+				}
+				for _, reverse := range []bool{false, true} {
+					if reverse {
+						a, b = b, a
+					}
+					diff := deep.Equal(a, b)
+					if test.equal && diff != nil {
+						t.Errorf("Equal(%v, %v) should be nil: %v", a, b, diff)
+					} else if !test.equal && len(diff) != 1 {
+						t.Errorf("Equal(%v, %v) should have one difference: %v", a, b, diff)
+					}
+				}
+			})
+		}
 	}
 }

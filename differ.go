@@ -277,10 +277,14 @@ func (d Differ) diff(a, b any) Diff {
 	// Can bypass full diff if both or only one operand is nil
 	if a == nil && b == nil {
 		return nil
-	} else if a == nil && b != nil {
-		c.saveDiff("<nil pointer>", b)
-	} else if a != nil && b == nil {
-		c.saveDiff(a, "<nil pointer>")
+	} else if a == nil || b == nil {
+		if a == nil {
+			a, b = nilDiffValues(b)
+		} else {
+			b, a = nilDiffValues(a)
+		}
+		c.saveDiff(a, b)
+		return c.diff
 	} else {
 		c.equals(aVal, bVal, 0) // full diff
 	}

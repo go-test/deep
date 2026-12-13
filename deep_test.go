@@ -1,8 +1,10 @@
 package deep_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"reflect"
@@ -1768,6 +1770,34 @@ func TestSignedZero(t *testing.T) {
 	}
 }
 
+func TestContainerCycles(t *testing.T) {
+	oldDepth, oldLogErrors, oldLogOutput := deep.MaxDepth, deep.LogErrors, log.Writer()
+	t.Cleanup(func() {
+		deep.MaxDepth, deep.LogErrors = oldDepth, oldLogErrors
+		log.SetOutput(oldLogOutput)
+	})
+	deep.MaxDepth, deep.LogErrors = 12, true
+	var messages bytes.Buffer
+	log.SetOutput(&messages)
+
+	leftMap, rightMap := map[string]any{"value": 1}, map[string]any{"value": 2}
+	leftMap["self"], rightMap["self"] = leftMap, rightMap
+	if got, want := deep.Equal(leftMap, rightMap), []string{"map[value]: 1 != 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("map cycle diff = %q, want %q", got, want)
+	}
+
+	leftSlice, rightSlice := make([]any, 2), make([]any, 2)
+	leftSlice[0], rightSlice[0] = leftSlice[:1], rightSlice
+	leftSlice[1], rightSlice[1] = 1, 1
+	if got, want := deep.Equal(leftSlice, rightSlice), []string{"slice[0].slice[1]: <no value> != 1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("slice cycle diff = %q, want %q", got, want)
+	}
+
+	if messages.Len() != 0 {
+		t.Errorf("unexpected comparison log: %s", &messages)
+	}
+}
+
 func TestPointerCycles(t *testing.T) {
 	oldDepth := deep.MaxDepth
 	deep.MaxDepth = 0
@@ -1983,5 +2013,48 @@ func TestTypedNilDiff(t *testing.T) {
 				t.Errorf("got %q, want %q", got, want)
 			}
 		})
+	}
+}
+
+func TestComplexSignedZeroPrecision(t *testing.T) {
+	defaultFloatPrecision := deep.FloatPrecision
+	deep.FloatPrecision = 3
+	defer func() { deep.FloatPrecision = defaultFloatPrecision }()
+
+	negativeZero := math.Copysign(0, -1)
+	for _, test := range []struct {
+		name  string
+		a, b  complex128
+		equal bool
+	}{
+		{"real signed zero", complex(negativeZero, 1.00001), complex(0, 1.00002), true},
+		{"imaginary signed zero", complex(1.00001, negativeZero), complex(1.00002, 0), true},
+		{"both signed zeros", complex(negativeZero, negativeZero), 0, true},
+		{"exact real component", complex(2, 1.00001), complex(2, 1.00002), true},
+		{"exact imaginary component", complex(1.00001, 2), complex(1.00002, 2), true},
+		{"different real component", complex(0, 1.00001), complex(0.01, 1.00002), false},
+		{"different imaginary component", complex(1.00001, 0), complex(1.00002, 0.01), false},
+		{"real signed zero with different imaginary component", complex(negativeZero, 1), complex(0, 2), false},
+		{"imaginary signed zero with different real component", complex(1, negativeZero), complex(2, 0), false},
+	} {
+		for _, bits := range []int{64, 128} {
+			t.Run(fmt.Sprintf("complex%d/%s", bits, test.name), func(t *testing.T) {
+				var a, b interface{} = test.a, test.b
+				if bits == 64 {
+					a, b = complex64(test.a), complex64(test.b)
+				}
+				for _, reverse := range []bool{false, true} {
+					if reverse {
+						a, b = b, a
+					}
+					diff := deep.Equal(a, b)
+					if test.equal && diff != nil {
+						t.Errorf("Equal(%v, %v) should be nil: %v", a, b, diff)
+					} else if !test.equal && len(diff) != 1 {
+						t.Errorf("Equal(%v, %v) should have one difference: %v", a, b, diff)
+					}
+				}
+			})
+		}
 	}
 }

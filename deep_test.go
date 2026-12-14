@@ -2058,3 +2058,28 @@ func TestComplexSignedZeroPrecision(t *testing.T) {
 		}
 	}
 }
+
+type nilUnsafeError struct{ msg string }
+
+func (e *nilUnsafeError) Error() string { return e.msg }
+
+func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
+	type tWithError struct {
+		Err error
+	}
+	var nilErr *nilUnsafeError
+
+	// Two typed nil errors in interface fields are equal and Error() must not
+	// be called on them.
+	diff := deep.Equal(tWithError{Err: nilErr}, tWithError{Err: nilErr})
+	if len(diff) != 0 {
+		t.Errorf("expected zero diffs, got %d: %s", len(diff), diff)
+	}
+
+	// A typed nil error differs from a non-nil error without calling Error()
+	// on the nil pointer.
+	diff = deep.Equal(tWithError{Err: nilErr}, tWithError{Err: &nilUnsafeError{msg: "it broke"}})
+	if len(diff) != 1 {
+		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
+	}
+}

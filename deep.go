@@ -196,7 +196,7 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	//   https://github.com/go-test/deep/issues/31
 	//   https://github.com/go-test/deep/issues/45
 	if (aType.Implements(errorType) && bType.Implements(errorType)) &&
-		((!aElem || !a.IsNil()) && (!bElem || !b.IsNil())) &&
+		!isNilElem(a) && !isNilElem(b) &&
 		(a.CanInterface() && b.CanInterface()) {
 		aString := a.MethodByName("Error").Call(nil)[0].String()
 		bString := b.MethodByName("Error").Call(nil)[0].String()
@@ -524,6 +524,18 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	default:
 		logError(ErrNotHandled)
 	}
+}
+
+// isNilElem reports whether v is a nil pointer or interface, including an
+// interface holding a typed nil pointer, whose methods must not be called.
+func isNilElem(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Ptr:
+		return v.IsNil()
+	case reflect.Interface:
+		return v.IsNil() || isNilElem(v.Elem())
+	}
+	return false
 }
 
 func (c *cmp) push(name string) {

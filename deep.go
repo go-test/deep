@@ -337,10 +337,11 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			return
 		}
 
-		for _, key := range a.MapKeys() {
+		for entries := a.MapRange(); entries.Next(); {
+			key := entries.Key()
 			c.push(fmt.Sprintf("map[%v]", key))
 
-			aVal := a.MapIndex(key)
+			aVal := entries.Value()
 			bVal := b.MapIndex(key)
 			if bVal.IsValid() {
 				c.equals(aVal, bVal, level+1)
@@ -355,13 +356,14 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			}
 		}
 
-		for _, key := range b.MapKeys() {
+		for entries := b.MapRange(); entries.Next(); {
+			key := entries.Key()
 			if aVal := a.MapIndex(key); aVal.IsValid() {
 				continue
 			}
 
 			c.push(fmt.Sprintf("map[%v]", key))
-			c.saveDiff("<does not have key>", b.MapIndex(key))
+			c.saveDiff("<does not have key>", entries.Value())
 			c.pop()
 			if uint(len(c.diff)) >= c.conf.maxDiff {
 				return

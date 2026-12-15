@@ -613,6 +613,21 @@ func TestNestedStruct(t *testing.T) {
 	}
 }
 
+func TestMapNaNKeyDiff(t *testing.T) {
+	withKey := map[float64]int{math.NaN(): 42}
+	withoutKey := map[float64]int{}
+
+	if got, want := deep.Equal(withKey, withoutKey), []string{"map[NaN]: 42 != <does not have key>"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("left-only key: got %v, want %v", got, want)
+	}
+	if got, want := deep.Equal(withoutKey, withKey), []string{"map[NaN]: <does not have key> != 42"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("right-only key: got %v, want %v", got, want)
+	}
+	if got := deep.Equal(withKey, withKey); got != nil {
+		t.Errorf("same map: got unexpected diff %v", got)
+	}
+}
+
 func TestMap(t *testing.T) {
 	ma := map[string]int{
 		"foo": 1,

@@ -493,6 +493,10 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		if a.String() != b.String() {
 			c.saveDiff(a.String(), b.String())
 		}
+	case reflect.Chan:
+		if a.Pointer() != b.Pointer() {
+			c.saveDiff(a, b)
+		}
 	case reflect.Func:
 		if c.conf.compareFunctions {
 			if !a.IsNil() || !b.IsNil() {

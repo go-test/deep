@@ -361,6 +361,27 @@ func TestMaxDiff(t *testing.T) {
 	}
 }
 
+func TestChannelIdentity(t *testing.T) {
+	channel := make(chan int)
+	for _, tc := range []struct {
+		name     string
+		a, b     chan int
+		wantDiff int
+	}{
+		{name: "both nil"},
+		{name: "same channel", a: channel, b: channel},
+		{name: "distinct channels", a: channel, b: make(chan int), wantDiff: 1},
+		{name: "nil and non-nil", b: channel, wantDiff: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			type record struct{ Updates chan int }
+			if diff := deep.Equal(record{tc.a}, record{tc.b}); len(diff) != tc.wantDiff {
+				t.Errorf("got %d differences %v, want %d", len(diff), diff, tc.wantDiff)
+			}
+		})
+	}
+}
+
 func TestNotHandled(t *testing.T) {
 	// UnsafePointer is pretty much the only kind not handled now
 	v := []int{1}

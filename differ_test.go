@@ -3,6 +3,7 @@ package deep_test
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/go-test/deep"
 )
@@ -19,6 +20,30 @@ func TestDiffer(t *testing.T) {
 	diff3 := d.Equal("a", "b")
 	if diff3 == nil {
 		t.Error("should not be equal")
+	}
+}
+
+func TestDiffer_WithTimePrecision(t *testing.T) {
+	type record struct{ At time.Time }
+	original := record{At: time.Unix(10, 1234).UTC()}
+	stored := record{At: time.Unix(10, 1000).In(time.FixedZone("database", 3600))}
+
+	if diff := deep.NewDiffer().Equal(original, stored); diff == nil {
+		t.Fatal("the default comparison should distinguish sub-microsecond timestamps")
+	}
+	for _, precision := range []time.Duration{0, -time.Microsecond} {
+		if diff := deep.NewDiffer(deep.WithTimePrecision(precision)).Equal(original, stored); diff == nil {
+			t.Fatalf("precision %s should preserve the default comparison", precision)
+		}
+	}
+
+	differ := deep.NewDiffer(deep.WithTimePrecision(time.Microsecond))
+	if diff := differ.Equal(&original, &stored); diff != nil {
+		t.Fatalf("timestamps in the same microsecond should match: %v", diff)
+	}
+	stored.At = stored.At.Add(time.Microsecond)
+	if diff := differ.Equal(&original, &stored); len(diff) != 1 {
+		t.Fatalf("timestamps in different microseconds should produce one difference: %v", diff)
 	}
 }
 

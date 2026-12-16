@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 var (
@@ -229,6 +230,15 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			b = reflect.Zero(a.Type())
 		}
 		c.equals(a, b, level+1)
+		return
+	}
+
+	if precision := c.conf.timePrecision; precision > 0 && aType == reflect.TypeFor[time.Time]() && a.CanInterface() && b.CanInterface() {
+		at := a.Interface().(time.Time).Truncate(precision)
+		bt := b.Interface().(time.Time).Truncate(precision)
+		if !at.Equal(bt) {
+			c.saveDiff(a, b)
+		}
 		return
 	}
 

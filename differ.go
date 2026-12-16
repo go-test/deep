@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"time"
 )
 
 type Opt func(*Differ)
@@ -21,6 +22,14 @@ type Opt func(*Differ)
 func WithFloatPrecision(p uint) Opt {
 	return func(d *Differ) {
 		d.floatPrecision = p
+	}
+}
+
+// WithTimePrecision truncates time.Time values to precision before comparing them.
+// A nonpositive precision preserves exact comparison.
+func WithTimePrecision(precision time.Duration) Opt {
+	return func(d *Differ) {
+		d.timePrecision = precision
 	}
 }
 
@@ -163,6 +172,7 @@ type Differ struct {
 	nilMapsAreEmpty         bool
 	nilPointersAreZero      bool
 	nilSlicesAreEmpty       bool
+	timePrecision           time.Duration
 	inline                  InlineTesting
 }
 

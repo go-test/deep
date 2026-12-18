@@ -166,6 +166,7 @@ type Differ struct {
 	compareUnexportedFields bool
 	floatPrecision          uint
 	ignoreSliceOrder        bool
+	skipUnorderedCounts     bool
 	logErrors               bool
 	maxDepth                uint
 	maxDiff                 uint

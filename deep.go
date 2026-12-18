@@ -98,20 +98,23 @@ var errorType = reflect.TypeFor[error]() // https://blog.carlana.net/post/2024/g
 // by Differ. It's functionally equivalent to a Differ with default values (no
 // options).
 func Equal(a, b any, flags ...any) []string {
-	// error ignored to preserve API
-	return NewDiffer(
+	limit := MaxDiff
+	d := NewDiffer(
 		WithCompareFunctions(CompareFunctions),
 		WithCompareUnexportedFields(CompareUnexportedFields),
 		WithFloatPrecision(uint(FloatPrecision)),
 		WithIgnoreSliceOrder(hasFlag(flags, FLAG_IGNORE_SLICE_ORDER)),
 		WithLogErrors(LogErrors),
 		WithMaxDepth(uint(MaxDepth)),
-		// A negative legacy limit stopped comparisons just like zero.
-		WithMaxDiff(uint(max(0, MaxDiff))),
+		WithMaxDiff(uint(limit)),
 		WithNilMapsAreEmpty(NilMapsAreEmpty),
 		WithNilPointersAreZero(NilPointersAreZero),
 		WithNilSlicesAreEmpty(NilSlicesAreEmpty),
-	).diff(a, b)
+	)
+	// Only the unordered count loop used the signed package limit.
+	// A negative limit skipped those counts but not later struct fields.
+	d.skipUnorderedCounts = limit < 0
+	return d.diff(a, b)
 }
 
 func hasFlag(flags []any, flag byte) bool {
@@ -422,6 +425,9 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		}
 
 		if c.conf.ignoreSliceOrder {
+			if c.conf.skipUnorderedCounts {
+				return
+			}
 			// Compare slices by value and value count; ignore order.
 			// Value equality is implicitly established by the maps:
 			// any value v1 will hash to the same map value if it's equal

@@ -158,3 +158,14 @@ func TestDiffer_WithInlineTesting(t *testing.T) {
 		t.Errorf("got error args, expected none: %v", m.errArgs)
 	}
 }
+
+func TestDiffer_UnorderedLimitIndependentOfPackage(t *testing.T) {
+	original := deep.MaxDiff
+	defer func() { deep.MaxDiff = original }()
+	deep.MaxDiff = -1
+
+	d := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), deep.WithMaxDiff(^uint(0)))
+	if diff := d.Equal([]int{1}, []int{2}); len(diff) != 2 {
+		t.Errorf("got %v, want both value counts", diff)
+	}
+}

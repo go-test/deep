@@ -23,6 +23,18 @@ func TestDiffer(t *testing.T) {
 	}
 }
 
+func TestDiffer_UnorderedMaxDiff(t *testing.T) {
+	a := []int{1, 2, 3, 4, 5, 6}
+	b := []int{7, 8, 9, 10, 11, 12}
+	// Exercise both sides of the package default, including the reverse pass.
+	for _, limit := range []uint{1, 11} {
+		d := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), deep.WithMaxDiff(limit))
+		if diff := d.Equal(a, b); len(diff) != int(limit) {
+			t.Errorf("WithMaxDiff(%d): got %d diffs", limit, len(diff))
+		}
+	}
+}
+
 func TestDiffer_WithTimePrecision(t *testing.T) {
 	type record struct{ At time.Time }
 	original := record{At: time.Unix(10, 1234).UTC()}

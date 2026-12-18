@@ -106,7 +106,8 @@ func Equal(a, b any, flags ...any) []string {
 		WithIgnoreSliceOrder(hasFlag(flags, FLAG_IGNORE_SLICE_ORDER)),
 		WithLogErrors(LogErrors),
 		WithMaxDepth(uint(MaxDepth)),
-		WithMaxDiff(uint(MaxDiff)),
+		// A negative legacy limit stopped comparisons just like zero.
+		WithMaxDiff(uint(max(0, MaxDiff))),
 		WithNilMapsAreEmpty(NilMapsAreEmpty),
 		WithNilPointersAreZero(NilPointersAreZero),
 		WithNilSlicesAreEmpty(NilSlicesAreEmpty),
@@ -560,7 +561,7 @@ func (c *cmp) saveDiff(aval, bval any) {
 
 func (c *cmp) cmpMapValueCounts(am, bm map[any]int, a2b bool) {
 	for v := range am {
-		if len(c.diff) >= MaxDiff {
+		if uint(len(c.diff)) >= c.conf.maxDiff {
 			return
 		}
 		aCount, _ := am[v]

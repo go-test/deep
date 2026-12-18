@@ -1667,6 +1667,108 @@ func TestSliceOrderStruct(t *testing.T) {
 	}
 }
 
+func TestSliceOrderUnhashableValues(t *testing.T) {
+	a := []any{map[string]int{"x": 1}, map[string]int{"y": 2}}
+	b := []any{map[string]int{"x": 1}, map[string]int{"y": 2}}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); diff != nil {
+		t.Fatalf("equal unhashable values in order should not diff: %v", diff)
+	}
+
+	b = []any{map[string]int{"y": 2}, map[string]int{"x": 1}}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) == 0 {
+		t.Fatal("unhashable values in a different order should report a diff")
+	}
+}
+
+func TestSliceOrderNilInterfaceValues(t *testing.T) {
+	a := []any{nil, 1}
+	b := []any{1, nil}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); diff != nil {
+		t.Fatalf("nil interface values should keep unordered comparison: %v", diff)
+	}
+}
+
+func TestSliceOrderInterfaceFieldHoldingSlice(t *testing.T) {
+	type item struct{ Payload any }
+	hashableA := []item{{Payload: 1}, {Payload: "x"}}
+	hashableB := []item{{Payload: "x"}, {Payload: 1}}
+	if diff := deep.Equal(hashableA, hashableB, deep.FLAG_IGNORE_SLICE_ORDER); diff != nil {
+		t.Fatalf("hashable interface fields should keep unordered comparison: %v", diff)
+	}
+
+	a := []item{{Payload: []int{1}}}
+	b := []item{{Payload: []int{1}}}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); diff != nil {
+		t.Fatalf("equal interface fields should not diff: %v", diff)
+	}
+
+	b[0].Payload = []int{2}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) == 0 {
+		t.Fatal("different interface fields holding slices should report a diff")
+	}
+}
+
+func TestSliceOrderUnhashableCycleDiff(t *testing.T) {
+	a := make([]any, 1)
+	a[0] = a
+	b := make([]any, 1)
+	b[0] = b
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); diff != nil {
+		t.Fatalf("equal cycles should not diff: %v", diff)
+	}
+
+	if diff := deep.Equal(a, []any{1}, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) == 0 {
+		t.Fatal("cycle and scalar should report a diff")
+	}
+
+	var nilInner []any
+	if diff := deep.Equal([]any{nilInner}, []any{b}, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) == 0 {
+		t.Fatal("nil and cyclic slices should report a diff")
+	}
+
+	diff := deep.Equal(a, []any{}, deep.FLAG_IGNORE_SLICE_ORDER)
+	want := "slice[0]: <[]interface {}> != <no value>"
+	if len(diff) != 1 || diff[0] != want {
+		t.Fatalf("got %v, want [%s]", diff, want)
+	}
+}
+
+func TestSliceOrderUnhashableNilDiff(t *testing.T) {
+	var nilPtr *int
+	unhashable := map[string]int{"x": 1}
+	tests := []struct {
+		missing any
+		want    string
+	}{
+		{nil, "slice[1]: <nil> != <no value>"},
+		{nilPtr, "slice[1]: <nil> != <no value>"},
+		{new(int), "slice[1]: <*int> != <no value>"},
+	}
+	for _, test := range tests {
+		diff := deep.Equal([]any{unhashable, test.missing}, []any{unhashable}, deep.FLAG_IGNORE_SLICE_ORDER)
+		if len(diff) != 1 || diff[0] != test.want {
+			t.Errorf("got %v, want [%s]", diff, test.want)
+		}
+	}
+}
+
+func TestSliceOrderUnhashableMaxDiff(t *testing.T) {
+	a := []any{
+		map[string]int{"a": 1},
+		map[string]int{"b": 2},
+		map[string]int{"c": 3},
+	}
+	b := []any{
+		map[string]int{"a": 4},
+		map[string]int{"b": 5},
+		map[string]int{"c": 6},
+	}
+	differ := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), deep.WithMaxDiff(2))
+	if diff := differ.Equal(a, b); len(diff) != 2 {
+		t.Fatalf("got %d diffs, want 2: %v", len(diff), diff)
+	}
+}
+
 func TestNilPointersAreZero(t *testing.T) {
 	defaultNilPointersAreZero := deep.NilPointersAreZero
 	deep.NilPointersAreZero = true

@@ -197,6 +197,9 @@ func NewDiffer(opts ...Opt) Differ {
 //	        T: t,
 //	    }),
 //	)
+//
+// In a subtest, call Testing with the t passed to the t.Run callback.
+// A Differ created with the parent t reports failures on the parent.
 func Testing(t T) Differ {
 	return NewDiffer(WithInlineTesting(InlineTesting{T: t}))
 }

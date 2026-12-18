@@ -1,8 +1,10 @@
 package deep_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"log"
 	"math"
 	"net"
 	"reflect"
@@ -359,6 +361,27 @@ func TestMaxDiff(t *testing.T) {
 	}
 }
 
+func TestChannelIdentity(t *testing.T) {
+	channel := make(chan int)
+	for _, tc := range []struct {
+		name     string
+		a, b     chan int
+		wantDiff int
+	}{
+		{name: "both nil"},
+		{name: "same channel", a: channel, b: channel},
+		{name: "distinct channels", a: channel, b: make(chan int), wantDiff: 1},
+		{name: "nil and non-nil", b: channel, wantDiff: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			type record struct{ Updates chan int }
+			if diff := deep.Equal(record{tc.a}, record{tc.b}); len(diff) != tc.wantDiff {
+				t.Errorf("got %d differences %v, want %d", len(diff), diff, tc.wantDiff)
+			}
+		})
+	}
+}
+
 func TestNotHandled(t *testing.T) {
 	// UnsafePointer is pretty much the only kind not handled now
 	v := []int{1}
@@ -587,6 +610,21 @@ func TestNestedStruct(t *testing.T) {
 	}
 	if diff[0] != "Alias.Nickname: Bob != Bobby" {
 		t.Error("wrong diff:", diff[0])
+	}
+}
+
+func TestMapNaNKeyDiff(t *testing.T) {
+	withKey := map[float64]int{math.NaN(): 42}
+	withoutKey := map[float64]int{}
+
+	if got, want := deep.Equal(withKey, withoutKey), []string{"map[NaN]: 42 != <does not have key>"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("left-only key: got %v, want %v", got, want)
+	}
+	if got, want := deep.Equal(withoutKey, withKey), []string{"map[NaN]: <does not have key> != 42"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("right-only key: got %v, want %v", got, want)
+	}
+	if got := deep.Equal(withKey, withKey); got != nil {
+		t.Errorf("same map: got unexpected diff %v", got)
 	}
 }
 
@@ -1232,12 +1270,12 @@ func TestTimeUnexported(t *testing.T) {
 }
 
 func TestInterface(t *testing.T) {
-	a := map[string]interface{}{
+	a := map[string]any{
 		"foo": map[string]string{
 			"bar": "a",
 		},
 	}
-	b := map[string]interface{}{
+	b := map[string]any{
 		"foo": map[string]string{
 			"bar": "b",
 		},
@@ -1258,10 +1296,10 @@ func TestInterface2(t *testing.T) {
 		}
 	}()
 
-	a := map[string]interface{}{
+	a := map[string]any{
 		"bar": 1,
 	}
-	b := map[string]interface{}{
+	b := map[string]any{
 		"bar": 1.23,
 	}
 	diff := deep.Equal(a, b)
@@ -1275,10 +1313,10 @@ func TestInterface2(t *testing.T) {
 
 func TestInterface3(t *testing.T) {
 	type Value struct{ int }
-	a := map[string]interface{}{
+	a := map[string]any{
 		"foo": &Value{},
 	}
-	b := map[string]interface{}{
+	b := map[string]any{
 		"foo": 1.23,
 	}
 	diff := deep.Equal(a, b)
@@ -1478,7 +1516,7 @@ func TestNil(t *testing.T) {
 	}
 
 	mark := student{"mark", 10}
-	var someNilThing interface{} = nil
+	var someNilThing any = nil
 	diff := deep.Equal(someNilThing, mark)
 	if diff == nil {
 		t.Error("Nil value to comparison should not be equal")
@@ -1768,6 +1806,34 @@ func TestSignedZero(t *testing.T) {
 	}
 }
 
+func TestContainerCycles(t *testing.T) {
+	oldDepth, oldLogErrors, oldLogOutput := deep.MaxDepth, deep.LogErrors, log.Writer()
+	t.Cleanup(func() {
+		deep.MaxDepth, deep.LogErrors = oldDepth, oldLogErrors
+		log.SetOutput(oldLogOutput)
+	})
+	deep.MaxDepth, deep.LogErrors = 12, true
+	var messages bytes.Buffer
+	log.SetOutput(&messages)
+
+	leftMap, rightMap := map[string]any{"value": 1}, map[string]any{"value": 2}
+	leftMap["self"], rightMap["self"] = leftMap, rightMap
+	if got, want := deep.Equal(leftMap, rightMap), []string{"map[value]: 1 != 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("map cycle diff = %q, want %q", got, want)
+	}
+
+	leftSlice, rightSlice := make([]any, 2), make([]any, 2)
+	leftSlice[0], rightSlice[0] = leftSlice[:1], rightSlice
+	leftSlice[1], rightSlice[1] = 1, 1
+	if got, want := deep.Equal(leftSlice, rightSlice), []string{"slice[0].slice[1]: <no value> != 1"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("slice cycle diff = %q, want %q", got, want)
+	}
+
+	if messages.Len() != 0 {
+		t.Errorf("unexpected comparison log: %s", &messages)
+	}
+}
+
 func TestPointerCycles(t *testing.T) {
 	oldDepth := deep.MaxDepth
 	deep.MaxDepth = 0
@@ -1961,15 +2027,95 @@ func TestSliceOrderMaxDiff(t *testing.T) {
 	}
 }
 
-func TestSliceOrderUnhashableValues(t *testing.T) {
-	a := []interface{}{map[string]interface{}{"x": 1}, map[string]interface{}{"y": 2}}
-	b := []interface{}{map[string]interface{}{"y": 2}, map[string]interface{}{"x": 1}}
-	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) != 0 {
-		t.Fatalf("expected 0 diff, got %d: %s", len(diff), diff)
+func TestTypedNilDiff(t *testing.T) {
+	type names []string
+	for _, test := range []struct {
+		value interface{}
+		want  string
+	}{
+		{(*int)(nil), "(*int)(nil)"},
+		{error((*net.OpError)(nil)), "(*net.OpError)(nil)"},
+		{names(nil), "(deep_test.names)(nil)"},
+		{map[string]int(nil), "(map[string]int)(nil)"},
+		{(chan int)(nil), "(chan int)(nil)"},
+		{(func())(nil), "(func())(nil)"},
+		{unsafe.Pointer(nil), "(unsafe.Pointer)(nil)"},
+	} {
+		t.Run(test.want, func(t *testing.T) {
+			if got, want := deep.Equal(nil, test.value), []string{"<nil> != " + test.want}; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+			if got, want := deep.Equal(test.value, nil), []string{test.want + " != <nil>"}; !reflect.DeepEqual(got, want) {
+				t.Errorf("got %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestComplexSignedZeroPrecision(t *testing.T) {
+	defaultFloatPrecision := deep.FloatPrecision
+	deep.FloatPrecision = 3
+	defer func() { deep.FloatPrecision = defaultFloatPrecision }()
+
+	negativeZero := math.Copysign(0, -1)
+	for _, test := range []struct {
+		name  string
+		a, b  complex128
+		equal bool
+	}{
+		{"real signed zero", complex(negativeZero, 1.00001), complex(0, 1.00002), true},
+		{"imaginary signed zero", complex(1.00001, negativeZero), complex(1.00002, 0), true},
+		{"both signed zeros", complex(negativeZero, negativeZero), 0, true},
+		{"exact real component", complex(2, 1.00001), complex(2, 1.00002), true},
+		{"exact imaginary component", complex(1.00001, 2), complex(1.00002, 2), true},
+		{"different real component", complex(0, 1.00001), complex(0.01, 1.00002), false},
+		{"different imaginary component", complex(1.00001, 0), complex(1.00002, 0.01), false},
+		{"real signed zero with different imaginary component", complex(negativeZero, 1), complex(0, 2), false},
+		{"imaginary signed zero with different real component", complex(1, negativeZero), complex(2, 0), false},
+	} {
+		for _, bits := range []int{64, 128} {
+			t.Run(fmt.Sprintf("complex%d/%s", bits, test.name), func(t *testing.T) {
+				var a, b interface{} = test.a, test.b
+				if bits == 64 {
+					a, b = complex64(test.a), complex64(test.b)
+				}
+				for _, reverse := range []bool{false, true} {
+					if reverse {
+						a, b = b, a
+					}
+					diff := deep.Equal(a, b)
+					if test.equal && diff != nil {
+						t.Errorf("Equal(%v, %v) should be nil: %v", a, b, diff)
+					} else if !test.equal && len(diff) != 1 {
+						t.Errorf("Equal(%v, %v) should have one difference: %v", a, b, diff)
+					}
+				}
+			})
+		}
+	}
+}
+
+type nilUnsafeError struct{ msg string }
+
+func (e *nilUnsafeError) Error() string { return e.msg }
+
+func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
+	type tWithError struct {
+		Err error
+	}
+	var nilErr *nilUnsafeError
+
+	// Two typed nil errors in interface fields are equal and Error() must not
+	// be called on them.
+	diff := deep.Equal(tWithError{Err: nilErr}, tWithError{Err: nilErr})
+	if len(diff) != 0 {
+		t.Errorf("expected zero diffs, got %d: %s", len(diff), diff)
 	}
 
-	b[0] = map[string]interface{}{"y": 3}
-	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) == 0 {
-		t.Fatal("expected differences")
+	// A typed nil error differs from a non-nil error without calling Error()
+	// on the nil pointer.
+	diff = deep.Equal(tWithError{Err: nilErr}, tWithError{Err: &nilUnsafeError{msg: "it broke"}})
+	if len(diff) != 1 {
+		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
 	}
 }

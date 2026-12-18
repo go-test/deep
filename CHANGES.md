@@ -1,5 +1,30 @@
 # go-test/deep Changelog
 
+## v1.2.0 released 2026-12-14
+
+v1.2.0 is v1.1.3 plus a new `Differ` type. It is fully backward-compatible with v1.1.
+
+* Added `Differ` based on work by @acorello (PR #68), which is now the recommended way to use the package:
+  * `NewDiffer(opts...)` sets options per `Differ` (`WithMaxDiff`, `WithFloatPrecision`, `WithNilSlicesAreEmpty`, etc.) instead of through package variables so differs with different settings can run in parallel
+  * `Differ.Equal` and `Differ.Equalf` compare values; with default options, `Differ.Equal` behaves like package function `Equal`
+  * Added inline testing: `deep.Testing(t)` or `WithInlineTesting` makes `Equal`/`Equalf` report diffs at the caller's line through `t.Errorf` (or `t.Fatalf`), replacing `if diff := deep.Equal(a, b); diff != nil { t.Error(diff) }`
+  * `Equalf` formats the test failure message, using `DiffPlaceholder` (`{diff}`) for where the diff goes and `InlineTesting.DiffFormatter` for how it looks
+* Changed default branch from `master` to `main`
+
+---
+
+## v1.1.3 released 2026-12-14
+
+* Fixed issue #47: Handle cycles in pointer-linked structures (PR #75) (@jihtsan)
+* Fixed issue #48: Validate `Equal` method return signatures and compare signed zeros (PR #73) (@jihtsan)
+* Fixed uintptr values compared as signed integers (PR #74) (@yuefdev)
+* Added comparison of complex64 and complex128 values (PR #76) (@youdie006)
+* Fixed `MaxDiff` not respected when using `FLAG_IGNORE_SLICE_ORDER` (PR #77) (@fly1d)
+* Fixed signed-zero equality in complex comparisons (PR #81) (@fbirds5230)
+* Fixed cyclic map and slice comparisons (PR #82) (@wissaaamm)
+* Changed diff to show the dynamic type when comparing a typed nil with nil (PR #83) (@NieZhuZhu)
+* Fixed calling `Error()` on typed nil errors held in interface fields (PR #84) (@ofri-peretz)
+
 ## v1.1.2 released 2026-10-13
 
 * Fixed issue #32: Equal not called outside struct field (PR #72) (@guocn)

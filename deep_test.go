@@ -1786,6 +1786,68 @@ func TestEqualMethodNamedBoolResult(t *testing.T) {
 	}
 }
 
+type equalPointer struct{ id, note int }
+
+func (e *equalPointer) Equal(other *equalPointer) bool {
+	return e.id == other.id
+}
+
+type equalInterface interface{ Equal(*equalPointer) bool }
+
+type equalPointerEmbedded struct{ *equalPointer }
+
+type equalPointerExported struct{ ID, Note int }
+
+// Equal calls deep.Equal with its own pointers, so deep must not call it back.
+func (e *equalPointerExported) Equal(other *equalPointerExported) bool {
+	return deep.Equal(e, other) == nil
+}
+
+func TestEqualMethodOnPointer(t *testing.T) {
+	a, b, sameID := &equalPointer{1, 0}, &equalPointer{2, 0}, &equalPointer{1, 5}
+	type holder struct{ V *equalPointer }
+	type ifaceHolder struct{ V equalInterface }
+
+	for _, test := range []struct {
+		name string
+		a, b interface{}
+		want string
+	}{
+		{"pointer", a, b, "&{1 0} != &{2 0}"},
+		{"struct field", holder{a}, holder{b}, "V: &{1 0} != &{2 0}"},
+		{"slice", []*equalPointer{a}, []*equalPointer{b}, "slice[0]: &{1 0} != &{2 0}"},
+		{"map", map[string]*equalPointer{"k": a}, map[string]*equalPointer{"k": b}, "map[k]: &{1 0} != &{2 0}"},
+		{"interface", []interface{}{a}, []interface{}{b}, "slice[0]: &{1 0} != &{2 0}"},
+		{"equal", a, sameID, ""},
+		{"nil and value", holder{nil}, holder{b}, "V: <nil pointer> != deep_test.equalPointer"},
+		{"value and nil", holder{a}, holder{nil}, "V: deep_test.equalPointer != <nil pointer>"},
+		{"both nil", holder{nil}, holder{nil}, ""},
+		{"both nil interface", ifaceHolder{nil}, ifaceHolder{nil}, ""},
+		{"nil interface and value", ifaceHolder{nil}, ifaceHolder{b}, "V: <nil pointer> != *deep_test.equalPointer"},
+		// The promoted Equal takes *equalPointer, not *equalPointerEmbedded.
+		{"embedded", &equalPointerEmbedded{a}, &equalPointerEmbedded{b}, ""},
+		// Exported fields are compared instead of calling Equal.
+		{"exported fields", &equalPointerExported{1, 2}, &equalPointerExported{1, 3}, "Note: 2 != 3"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			diff := deep.Equal(test.a, test.b)
+			if got := strings.Join(diff, "; "); got != test.want {
+				t.Errorf("got diff %q, want %q", got, test.want)
+			}
+		})
+	}
+
+	if (&equalPointerExported{1, 2}).Equal(&equalPointerExported{1, 3}) {
+		t.Error("Equal using deep.Equal returned true for different values")
+	}
+
+	// Unexported fields are compared instead of calling Equal.
+	diff := deep.NewDiffer(deep.WithCompareUnexportedFields(true)).Equal(a, sameID)
+	if len(diff) != 1 || diff[0] != "note: 0 != 5" {
+		t.Errorf("wrong diff with CompareUnexportedFields: %v", diff)
+	}
+}
+
 func TestSignedZero(t *testing.T) {
 	negativeZero := math.Copysign(0, -1)
 	for _, test := range []struct {

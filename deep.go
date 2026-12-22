@@ -215,24 +215,6 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		defer delete(c.active, visit)
 	}
 
-	// Dereference pointers and interface{}
-	if aElem || bElem {
-		if aElem {
-			a = a.Elem()
-		}
-		if bElem {
-			b = b.Elem()
-		}
-		if aElem && c.conf.nilPointersAreZero && !a.IsValid() && b.IsValid() {
-			a = reflect.Zero(b.Type())
-		}
-		if bElem && c.conf.nilPointersAreZero && !b.IsValid() && a.IsValid() {
-			b = reflect.Zero(a.Type())
-		}
-		c.equals(a, b, level+1)
-		return
-	}
-
 	if precision := c.conf.timePrecision; precision > 0 && aType == reflect.TypeFor[time.Time]() && a.CanInterface() && b.CanInterface() {
 		at := a.Interface().(time.Time).Truncate(precision)
 		bt := b.Interface().(time.Time).Truncate(precision)
@@ -244,7 +226,7 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 
 	// Types with an Equal() method, like time.Time or net.IP, only if struct
 	// field is exported (CanInterface)
-	if eqFunc := a.MethodByName("Equal"); eqFunc.IsValid() && eqFunc.CanInterface() {
+	if eqFunc := c.equalMethod(a, b); eqFunc.IsValid() && eqFunc.CanInterface() {
 		// Handle https://github.com/go-test/deep/issues/15:
 		// Don't call T.Equal if the method is from an embedded struct, like:
 		//   type Foo struct { time.Time }
@@ -263,6 +245,24 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			}
 			return
 		}
+	}
+
+	// Dereference pointers and interface{}
+	if aElem || bElem {
+		if aElem {
+			a = a.Elem()
+		}
+		if bElem {
+			b = b.Elem()
+		}
+		if aElem && c.conf.nilPointersAreZero && !a.IsValid() && b.IsValid() {
+			a = reflect.Zero(b.Type())
+		}
+		if bElem && c.conf.nilPointersAreZero && !b.IsValid() && a.IsValid() {
+			b = reflect.Zero(a.Type())
+		}
+		c.equals(a, b, level+1)
+		return
 	}
 
 	switch aKind {
@@ -525,6 +525,29 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	default:
 		c.logError(ErrNotHandled)
 	}
+}
+
+// equalMethod returns the Equal method of a, or the zero Value if a has none or
+// has to be dereferenced first. Pointers are dereferenced unless they are to
+// different structs with no exported fields: that would compare nothing, so the
+// structs would always be equal, and miss an Equal method on the pointer.
+func (c *cmp) equalMethod(a, b reflect.Value) reflect.Value {
+	switch a.Kind() {
+	case reflect.Interface:
+		return reflect.Value{}
+	case reflect.Pointer:
+		elem := a.Type().Elem()
+		if elem.Kind() != reflect.Struct || a.IsNil() || b.IsNil() ||
+			a.Pointer() == b.Pointer() || c.conf.compareUnexportedFields {
+			return reflect.Value{}
+		}
+		for i := 0; i < elem.NumField(); i++ {
+			if elem.Field(i).IsExported() {
+				return reflect.Value{}
+			}
+		}
+	}
+	return a.MethodByName("Equal")
 }
 
 // isNilElem reports whether v is a nil pointer or interface, including an

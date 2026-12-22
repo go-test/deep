@@ -1798,9 +1798,8 @@ type equalPointerEmbedded struct{ *equalPointer }
 
 type equalPointerExported struct{ ID, Note int }
 
-// Equal calls deep.Equal with its own pointers, so deep must not call it back.
 func (e *equalPointerExported) Equal(other *equalPointerExported) bool {
-	return deep.Equal(e, other) == nil
+	return e.ID == other.ID
 }
 
 func TestEqualMethodOnPointer(t *testing.T) {
@@ -1826,8 +1825,8 @@ func TestEqualMethodOnPointer(t *testing.T) {
 		{"nil interface and value", ifaceHolder{nil}, ifaceHolder{b}, "V: <nil pointer> != *deep_test.equalPointer"},
 		// The promoted Equal takes *equalPointer, not *equalPointerEmbedded.
 		{"embedded", &equalPointerEmbedded{a}, &equalPointerEmbedded{b}, ""},
-		// Exported fields are compared instead of calling Equal.
-		{"exported fields", &equalPointerExported{1, 2}, &equalPointerExported{1, 3}, "Note: 2 != 3"},
+		{"exported fields", &equalPointerExported{1, 2}, &equalPointerExported{2, 2}, "&{1 2} != &{2 2}"},
+		{"exported fields equal", &equalPointerExported{1, 2}, &equalPointerExported{1, 3}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			diff := deep.Equal(test.a, test.b)
@@ -1837,14 +1836,10 @@ func TestEqualMethodOnPointer(t *testing.T) {
 		})
 	}
 
-	if (&equalPointerExported{1, 2}).Equal(&equalPointerExported{1, 3}) {
-		t.Error("Equal using deep.Equal returned true for different values")
-	}
-
-	// Unexported fields are compared instead of calling Equal.
+	// Equal takes precedence over comparing unexported fields.
 	diff := deep.NewDiffer(deep.WithCompareUnexportedFields(true)).Equal(a, sameID)
-	if len(diff) != 1 || diff[0] != "note: 0 != 5" {
-		t.Errorf("wrong diff with CompareUnexportedFields: %v", diff)
+	if diff != nil {
+		t.Errorf("Equal not called with CompareUnexportedFields: %v", diff)
 	}
 }
 

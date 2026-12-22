@@ -528,23 +528,14 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 }
 
 // equalMethod returns the Equal method of a, or the zero Value if a has none or
-// has to be dereferenced first. Pointers are dereferenced unless they are to
-// different structs with no exported fields: that would compare nothing, so the
-// structs would always be equal, and miss an Equal method on the pointer.
+// has to be dereferenced first: interfaces, nil pointers, and equal pointers.
 func (c *cmp) equalMethod(a, b reflect.Value) reflect.Value {
 	switch a.Kind() {
 	case reflect.Interface:
-		return reflect.Value{}
+		return reflect.Value{} // deref to the concrete value first
 	case reflect.Pointer:
-		elem := a.Type().Elem()
-		if elem.Kind() != reflect.Struct || a.IsNil() || b.IsNil() ||
-			a.Pointer() == b.Pointer() || c.conf.compareUnexportedFields {
+		if a.IsNil() || b.IsNil() || a.Pointer() == b.Pointer() {
 			return reflect.Value{}
-		}
-		for i := 0; i < elem.NumField(); i++ {
-			if elem.Field(i).IsExported() {
-				return reflect.Value{}
-			}
 		}
 	}
 	return a.MethodByName("Equal")

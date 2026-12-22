@@ -2119,3 +2119,128 @@ func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
 		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
 	}
 }
+
+func TestSliceOrderFloatPrecision(t *testing.T) {
+	oldPrecision := deep.FloatPrecision
+	defer func() { deep.FloatPrecision = oldPrecision }()
+	type namedFloat float64
+	for _, tt := range []struct {
+		name      string
+		precision int
+		a, b      interface{}
+		equal     bool
+	}{
+		{"reported", 10, []float64{0.1, 2}, []float64{2, 0.100000000001}, true},
+		{"float32", 3, []float32{0.1, 2}, []float32{2, 0.10001}, true},
+		{"named", 3, []namedFloat{0.1, 2}, []namedFloat{2, 0.10001}, true},
+		{"negative", 3, []float64{-0.1, 2}, []float64{2, -0.10001}, true},
+		{"duplicates", 3, []float64{0.1, 0.10001, 2}, []float64{2, 0.10002, 0.10003}, true},
+		{"duplicate count", 3, []float64{0.1, 0.1, 2}, []float64{2, 2, 0.10001}, false},
+		{"outside precision", 3, []float64{0.1, 2}, []float64{2, 0.101}, false},
+		{"different lengths", 3, []float64{0.1, 2}, []float64{2, 0.10001, 0.1}, false},
+		{"signed zero", 3, []float64{math.Copysign(0, -1), 2}, []float64{2, 0}, true},
+		{"both signed zeros", 3, []float64{0, math.Copysign(0, -1)}, []float64{math.Copysign(0, -1), 0}, true},
+		{"rounded signed zero", 3, []float64{math.Copysign(0, -1), 0.00001}, []float64{0, -0.00001}, true},
+		{"special values", 3, []float64{math.NaN(), math.Inf(1), math.Inf(-1)}, []float64{math.Inf(-1), math.NaN(), math.Inf(1)}, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			deep.FloatPrecision = tt.precision
+			aBefore, bBefore := fmt.Sprint(tt.a), fmt.Sprint(tt.b)
+			d := deep.NewDiffer(deep.WithFloatPrecision(uint(tt.precision)), deep.WithIgnoreSliceOrder(true))
+			for _, diff := range [][]string{
+				deep.Equal(tt.a, tt.b, deep.FLAG_IGNORE_SLICE_ORDER),
+				d.Equal(tt.a, tt.b),
+			} {
+				if (diff == nil) != tt.equal {
+					t.Errorf("equal = %v, want %v: %v", diff == nil, tt.equal, diff)
+				}
+			}
+			if fmt.Sprint(tt.a) != aBefore || fmt.Sprint(tt.b) != bBefore {
+				t.Fatal("comparison modified an input slice")
+			}
+		})
+	}
+}
+
+func TestSliceOrderFloatMaxDiff(t *testing.T) {
+	oldMaxDiff := deep.MaxDiff
+	defer func() { deep.MaxDiff = oldMaxDiff }()
+	for _, limit := range []int{0, 1, 2, 10} {
+		deep.MaxDiff = limit
+		d := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), deep.WithMaxDiff(uint(limit)))
+		for _, diff := range [][]string{
+			deep.Equal([]float64{1, 2, 3}, []float64{4, 5, 6}, deep.FLAG_IGNORE_SLICE_ORDER),
+			d.Equal([]float64{1, 2, 3}, []float64{4, 5, 6}),
+		} {
+			if want := min(limit, 3); len(diff) != want {
+				t.Errorf("MaxDiff %d: got %v, want %d diffs", limit, diff, want)
+			}
+		}
+	}
+}
+
+func TestSliceOrderFloatDifferOptions(t *testing.T) {
+	oldPrecision, oldMaxDiff := deep.FloatPrecision, deep.MaxDiff
+	defer func() { deep.FloatPrecision, deep.MaxDiff = oldPrecision, oldMaxDiff }()
+	deep.FloatPrecision, deep.MaxDiff = 0, 0
+	d := deep.NewDiffer(deep.WithFloatPrecision(3), deep.WithIgnoreSliceOrder(true), deep.WithMaxDiff(1))
+	if diff := d.Equal([]float64{0.1, 2}, []float64{2, 0.10001}); diff != nil {
+		t.Errorf("configured precision: %v", diff)
+	}
+	if diff := d.Equal([]float64{0.1, 2}, []float64{2.5, 0.101}); len(diff) != 1 {
+		t.Errorf("configured precision and limit: %v", diff)
+	}
+}
+
+func TestSliceOrderFloatUnexportedFields(t *testing.T) {
+	oldUnexported := deep.CompareUnexportedFields
+	defer func() { deep.CompareUnexportedFields = oldUnexported }()
+	deep.CompareUnexportedFields = true
+	type float64Value float64
+	type float32Value float32
+	type inner struct {
+		values []float64Value
+		narrow []float32Value
+	}
+	type hidden struct{ payload inner }
+	a := hidden{inner{
+		[]float64Value{0, float64Value(math.Copysign(0, -1)), float64Value(math.Float64frombits(0x7ff8000000000001)), 2, 1},
+		[]float32Value{0, float32Value(math.Copysign(0, -1)), float32Value(math.Float32frombits(0x7fc00001)), 2, 1},
+	}}
+	b := hidden{inner{
+		[]float64Value{1, 2, float64Value(math.Float64frombits(0x7ff8000000000001)), float64Value(math.Copysign(0, -1)), 0},
+		[]float32Value{1, 2, float32Value(math.Float32frombits(0x7fc00001)), float32Value(math.Copysign(0, -1)), 0},
+	}}
+	bits := func(v hidden) []uint64 {
+		var result []uint64
+		for _, f := range v.payload.values {
+			result = append(result, math.Float64bits(float64(f)))
+		}
+		for _, f := range v.payload.narrow {
+			result = append(result, uint64(math.Float32bits(float32(f))))
+		}
+		return result
+	}
+	aBefore, bBefore := bits(a), bits(b)
+	d := deep.NewDiffer(deep.WithCompareUnexportedFields(true), deep.WithIgnoreSliceOrder(true))
+	for _, diff := range [][]string{
+		deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER),
+		d.Equal(a, b),
+	} {
+		if diff != nil {
+			t.Errorf("reordered private fields: %v", diff)
+		}
+	}
+	if !reflect.DeepEqual(bits(a), aBefore) || !reflect.DeepEqual(bits(b), bBefore) {
+		t.Fatal("comparison changed input order or float bits")
+	}
+	b.payload.values[0] = 1.5
+	for _, diff := range [][]string{
+		deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER),
+		d.Equal(a, b),
+	} {
+		if len(diff) != 1 {
+			t.Errorf("different private fields: %v", diff)
+		}
+	}
+}

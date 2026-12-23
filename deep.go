@@ -592,6 +592,11 @@ func safeDiffValue(v any) any {
 	}
 	switch rv.Kind() {
 	case reflect.Array, reflect.Map, reflect.Pointer, reflect.Slice, reflect.Struct:
+		if rv.CanInterface() {
+			if _, ok := rv.Interface().(fmt.Stringer); ok {
+				return v // e.g. time.Time and net.IP
+			}
+		}
 		return fmt.Sprintf("<%s>", rv.Type())
 	}
 	return v

@@ -1752,6 +1752,22 @@ func TestSliceOrderUnhashableNilDiff(t *testing.T) {
 	}
 }
 
+func TestSliceOrderUnhashableStringerDiff(t *testing.T) {
+	t1 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	t2 := t1.Add(time.Hour)
+	a := []any{map[string]any{"at": t1}, map[string]any{"ip": net.IPv4(10, 0, 0, 1)}}
+	b := []any{map[string]any{"at": t2}, map[string]any{"ip": net.IPv4(10, 0, 0, 2)}, t1}
+	diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER)
+	want := []string{
+		fmt.Sprintf("slice[0].map[at]: %v != %v", t1, t2),
+		"slice[1].map[ip]: 10.0.0.1 != 10.0.0.2",
+		fmt.Sprintf("slice[2]: <no value> != %v", t1),
+	}
+	if !reflect.DeepEqual(diff, want) {
+		t.Errorf("got %q, want %q", diff, want)
+	}
+}
+
 func TestSliceOrderUnhashableMaxDiff(t *testing.T) {
 	a := []any{
 		map[string]int{"a": 1},

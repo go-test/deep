@@ -188,12 +188,16 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	if (aType.Implements(errorType) && bType.Implements(errorType)) &&
 		!isNilElem(a) && !isNilElem(b) &&
 		(a.CanInterface() && b.CanInterface()) {
-		aString := a.MethodByName("Error").Call(nil)[0].String()
-		bString := b.MethodByName("Error").Call(nil)[0].String()
-		if aString != bString {
-			c.saveDiff(aString, bString)
+		aString, aOk := errorString(a)
+		bString, bOk := errorString(b)
+		if aOk || bOk {
+			if aOk != bOk || aString != bString {
+				c.saveDiff(aString, bString)
+			}
+			return
 		}
-		return
+		// Neither value has an error to compare, so compare them like any
+		// other type.
 	}
 
 	// A repeated reference pair closes a cycle already being compared. Remove it
@@ -537,6 +541,42 @@ func isNilElem(v reflect.Value) bool {
 		return v.IsNil() || isNilElem(v.Elem())
 	}
 	return false
+}
+
+// errorString returns v.Error() and true. If v is a struct (or pointer to one)
+// that gets its Error method from an embedded error that's nil, calling the
+// method panics, so it returns "<nil error>" and false instead.
+func errorString(v reflect.Value) (s string, ok bool) {
+	if hasNilEmbeddedError(v) {
+		// The struct can also have its own Error method which works when the
+		// embedded error is nil. reflect doesn't tell which method it is, so
+		// the only way to know is to call it.
+		defer func() {
+			if recover() != nil {
+				s, ok = "<nil error>", false
+			}
+		}()
+	}
+	return v.MethodByName("Error").Call(nil)[0].String(), true
+}
+
+// hasNilEmbeddedError reports whether v is a struct, or a non-nil pointer or
+// interface to one, with an embedded error that's nil.
+func hasNilEmbeddedError(v reflect.Value) bool {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return false
+	}
+	return slices.ContainsFunc(reflect.VisibleFields(v.Type()), func(f reflect.StructField) bool {
+		if !f.Anonymous || !f.Type.Implements(errorType) {
+			return false
+		}
+		// FieldByIndexErr returns an error if it's inside a nil embedded pointer
+		field, err := v.FieldByIndexErr(f.Index)
+		return err != nil || isNilElem(field)
+	})
 }
 
 func (c *cmp) push(name string) {

@@ -2119,3 +2119,52 @@ func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
 		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
 	}
 }
+
+type embedsError struct {
+	error
+	Code int
+}
+
+type embedsErrorPointer struct {
+	*embedsError
+	Name string
+}
+
+// ownErrorMethod embeds an error but doesn't need it to be set.
+type ownErrorMethod struct {
+	error
+	Code int
+}
+
+func (e ownErrorMethod) Error() string {
+	return fmt.Sprintf("code %d", e.Code)
+}
+
+func TestNilEmbeddedError(t *testing.T) {
+	// A struct that embeds an error implements the error interface, but its
+	// Error() method panics if the embedded error is nil.
+	err := errors.New("it broke")
+	testCases := []struct {
+		name string
+		a, b any
+		diff []string
+	}{
+		{"nil, same field", embedsError{Code: 1}, embedsError{Code: 1}, nil},
+		{"nil, different field", embedsError{Code: 1}, embedsError{Code: 2}, []string{"Code: 1 != 2"}},
+		{"pointers", &embedsError{Code: 1}, &embedsError{Code: 2}, []string{"Code: 1 != 2"}},
+		{"nil and not nil", embedsError{}, embedsError{error: err}, []string{"<nil error> != it broke"}},
+		{"not nil and nil", embedsError{error: err}, embedsError{}, []string{"it broke != <nil error>"}},
+		{"not nil", embedsError{error: err}, embedsError{error: err}, nil},
+		{"nil embedded pointer", embedsErrorPointer{Name: "a"}, embedsErrorPointer{Name: "b"}, []string{"Name: a != b"}},
+		{"nil in embedded pointer", embedsErrorPointer{&embedsError{}, "a"}, embedsErrorPointer{&embedsError{}, "b"}, []string{"Name: a != b"}},
+		{"own Error method", ownErrorMethod{Code: 1}, ownErrorMethod{Code: 2}, []string{"code 1 != code 2"}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			diff := deep.Equal(tc.a, tc.b)
+			if !reflect.DeepEqual(diff, tc.diff) {
+				t.Errorf("got %q, expected %q", diff, tc.diff)
+			}
+		})
+	}
+}

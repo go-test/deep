@@ -2109,6 +2109,75 @@ func TestTypedNilDiff(t *testing.T) {
 	}
 }
 
+func TestNestedTypedNilDiff(t *testing.T) {
+	type names []string
+	type record struct{ Value any }
+	type hidden struct{ value any }
+	for _, test := range []struct {
+		name  string
+		value any
+		want  string
+	}{
+		{"pointer", (*int)(nil), "(*int)(nil)"},
+		{"error", error((*net.OpError)(nil)), "(*net.OpError)(nil)"},
+		{"slice", names(nil), "(deep_test.names)(nil)"},
+		{"map", (map[string]int)(nil), "(map[string]int)(nil)"},
+		{"channel", (chan int)(nil), "(chan int)(nil)"},
+		{"func", (func())(nil), "(func())(nil)"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			for _, pair := range []struct {
+				a, b any
+				path string
+			}{
+				{record{nil}, record{test.value}, "Value"},
+				{[]any{nil}, []any{test.value}, "slice[0]"},
+				{map[string]any{"v": nil}, map[string]any{"v": test.value}, "map[v]"},
+			} {
+				want := []string{pair.path + ": <nil> != " + test.want}
+				if got := deep.Equal(pair.a, pair.b); !reflect.DeepEqual(got, want) {
+					t.Errorf("got %q, want %q", got, want)
+				}
+				want = []string{pair.path + ": " + test.want + " != <nil>"}
+				if got := deep.NewDiffer().Equal(pair.b, pair.a); !reflect.DeepEqual([]string(got), want) {
+					t.Errorf("got %q, want %q", got, want)
+				}
+			}
+			d := deep.NewDiffer(deep.WithCompareUnexportedFields(true))
+			if got, want := d.Equal(hidden{nil}, hidden{test.value}), []string{"value: <nil> != " + test.want}; !reflect.DeepEqual([]string(got), want) {
+				t.Errorf("unexported field: got %q, want %q", got, want)
+			}
+		})
+	}
+
+	// The diagnostics for nil interfaces holding a non-nil value stay unchanged.
+	if got, want := deep.Equal(record{nil}, record{1}), []string{"Value: <nil pointer> != int"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got, want := deep.Equal(record{1}, record{nil}), []string{"Value: int != <nil pointer>"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	if got := deep.Equal(record{(*int)(nil)}, record{(*int)(nil)}); got != nil {
+		t.Errorf("equal typed nils reported a diff: %v", got)
+	}
+	type errorRecord struct{ Err error }
+	if got, want := deep.Equal(errorRecord{nil}, errorRecord{(*net.OpError)(nil)}), []string{"Err: <nil> != (*net.OpError)(nil)"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("error interface: got %q, want %q", got, want)
+	}
+
+	// Preserve the existing depth limit and nil-pointer-as-zero option.
+	if got := deep.NewDiffer(deep.WithMaxDepth(1)).Equal(record{nil}, record{(*int)(nil)}); got != nil {
+		t.Errorf("depth-limited comparison reported a diff: %v", got)
+	}
+	d := deep.NewDiffer(deep.WithNilPointersAreZero(true))
+	if got := d.Equal(record{nil}, record{(*int)(nil)}); got != nil {
+		t.Errorf("nil-pointer-as-zero comparison reported a diff: %v", got)
+	}
+	if got := d.Equal(record{(*int)(nil)}, record{nil}); got != nil {
+		t.Errorf("reverse nil-pointer-as-zero comparison reported a diff: %v", got)
+	}
+}
+
 func TestComplexSignedZeroPrecision(t *testing.T) {
 	defaultFloatPrecision := deep.FloatPrecision
 	deep.FloatPrecision = 3

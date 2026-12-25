@@ -132,6 +132,27 @@ func nilDiffValues(other interface{}) (string, interface{}) {
 	return "<nil pointer>", other
 }
 
+// qualifiedTypeName includes the import path even when a named type is
+// wrapped in an unnamed type such as []*T. Stop at named types, which can
+// refer back to themselves.
+func qualifiedTypeName(t reflect.Type) string {
+	if t.PkgPath() != "" {
+		return t.PkgPath() + "." + t.Name()
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return "*" + qualifiedTypeName(t.Elem())
+	case reflect.Slice:
+		return "[]" + qualifiedTypeName(t.Elem())
+	case reflect.Array:
+		return fmt.Sprintf("[%d]%s", t.Len(), qualifiedTypeName(t.Elem()))
+	case reflect.Map:
+		return "map[" + qualifiedTypeName(t.Key()) + "]" + qualifiedTypeName(t.Elem())
+	default:
+		return t.String()
+	}
+}
+
 func (c *cmp) equals(a, b reflect.Value, level int) {
 	if c.conf.maxDepth > 0 && uint(level) > c.conf.maxDepth {
 		c.logError(ErrMaxRecursion)
@@ -152,17 +173,12 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	aType := a.Type()
 	bType := b.Type()
 	if aType != bType {
-		// Built-in types don't have a name, so don't report [3]int != [2]int as " != "
-		if aType.Name() == "" || aType.Name() != bType.Name() {
-			c.saveDiff(aType, bType)
+		// Distinct types can print identically (#39). Pointers and containers
+		// have no name of their own, so also check the displayed type.
+		if aType.String() == bType.String() || (aType.Name() != "" && aType.Name() == bType.Name()) {
+			c.saveDiff(qualifiedTypeName(aType), qualifiedTypeName(bType))
 		} else {
-			// Type names can be the same, e.g. pkg/v1.Error and pkg/v2.Error
-			// are both exported as pkg, so unless we include the full pkg path
-			// the diff will be "pkg.Error != pkg.Error"
-			// https://github.com/go-test/deep/issues/39
-			aFullType := aType.PkgPath() + "." + aType.Name()
-			bFullType := bType.PkgPath() + "." + bType.Name()
-			c.saveDiff(aFullType, bFullType)
+			c.saveDiff(aType, bType)
 		}
 		c.logError(ErrTypeMismatch)
 		return

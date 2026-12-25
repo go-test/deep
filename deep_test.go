@@ -205,6 +205,26 @@ func TestTypeMismatch(t *testing.T) {
 	}
 }
 
+func TestWrappedTypeMismatch(t *testing.T) {
+	const v1Name = "github.com/go-test/deep/test/v1.Error"
+	const v2Name = "github.com/go-test/deep/test/v2.Error"
+	for _, tc := range []struct {
+		a, b any
+		want string
+	}{
+		{(*v1.Error)(nil), (*v2.Error)(nil), "*" + v1Name + " != *" + v2Name},
+		{[]v1.Error{}, []v2.Error{}, "[]" + v1Name + " != []" + v2Name},
+		{[2]*v1.Error{}, [2]*v2.Error{}, "[2]*" + v1Name + " != [2]*" + v2Name},
+		{map[string]v1.Error{}, map[string]v2.Error{}, "map[string]" + v1Name + " != map[string]" + v2Name},
+		{map[v1.Error]int{}, map[v2.Error]int{}, "map[" + v1Name + "]int != map[" + v2Name + "]int"},
+		{[]v1.Error{}, []int{}, "[]deeptest.Error != []int"},
+	} {
+		if got := deep.Equal(tc.a, tc.b); !reflect.DeepEqual(got, []string{tc.want}) {
+			t.Errorf("Equal(%T, %T) = %q, want %q", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
 func TestKindMismatch(t *testing.T) {
 	deep.LogErrors = true
 

@@ -121,15 +121,23 @@ func hasFlag(flags []any, flag byte) bool {
 }
 
 func nilDiffValues(other interface{}) (string, interface{}) {
-	v := reflect.ValueOf(other)
-	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
-		if v.IsZero() {
-			return "<nil>", fmt.Sprintf("(%T)(nil)", other)
-		}
+	if typedNil, ok := typedNilString(reflect.ValueOf(other)); ok {
+		return "<nil>", typedNil
 	}
 	// Keep the existing diagnostic when the other value is non-nil.
 	return "<nil pointer>", other
+}
+
+// typedNilString preserves the dynamic type without calling Interface on an
+// unexported field. Non-nil values keep their existing diagnostics.
+func typedNilString(v reflect.Value) (string, bool) {
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+		if v.IsZero() {
+			return fmt.Sprintf("(%s)(nil)", v.Type()), true
+		}
+	}
+	return "", false
 }
 
 func (c *cmp) equals(a, b reflect.Value, level int) {
@@ -260,6 +268,22 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		}
 		if bElem && c.conf.nilPointersAreZero && !b.IsValid() && a.IsValid() {
 			b = reflect.Zero(a.Type())
+		}
+		// A nil interface and an interface containing a typed nil differ,
+		// just like at the root. Preserve the recursion limit and only
+		// customize the diagnostic when the other value is actually nil.
+		if aKind == reflect.Interface && (c.conf.maxDepth == 0 || uint(level+1) <= c.conf.maxDepth) {
+			if !a.IsValid() {
+				if typedNil, ok := typedNilString(b); ok {
+					c.saveDiff("<nil>", typedNil)
+					return
+				}
+			} else if !b.IsValid() {
+				if typedNil, ok := typedNilString(a); ok {
+					c.saveDiff(typedNil, "<nil>")
+					return
+				}
+			}
 		}
 		c.equals(a, b, level+1)
 		return

@@ -545,12 +545,30 @@ func (c *cmp) saveDiff(aval, bval any) {
 		c.diff = append(c.diff, "")
 		return
 	}
+	aval = safeDiffValue(aval)
+	bval = safeDiffValue(bval)
 	if len(c.buff) > 0 {
 		varName := strings.Join(c.buff, ".")
 		c.diff = append(c.diff, fmt.Sprintf("%s: %v != %v", varName, aval, bval))
 	} else {
 		c.diff = append(c.diff, fmt.Sprintf("%v != %v", aval, bval))
 	}
+}
+
+// safeDiffValue replaces a cyclic map or slice with its type because fmt
+// would recurse forever formatting it.
+func safeDiffValue(v any) any {
+	rv, ok := v.(reflect.Value)
+	if !ok {
+		rv = reflect.ValueOf(v)
+	}
+	if rv.Kind() == reflect.Interface && !rv.IsNil() {
+		rv = rv.Elem()
+	}
+	if hasCycle(rv, map[sliceOrMap]bool{}) {
+		return fmt.Sprintf("<%s>", rv.Type())
+	}
+	return v
 }
 
 // sliceValue is a value in a slice compared by compareSlicesUnordered, and
@@ -754,7 +772,6 @@ func hasCycle(v reflect.Value, active map[sliceOrMap]bool) bool {
 				return true
 			}
 		}
-	}
 	return false
 }
 

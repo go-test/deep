@@ -2176,3 +2176,23 @@ func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
 		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
 	}
 }
+
+func TestNilPointersAreZeroWithInterfaceValues(t *testing.T) {
+	d := deep.NewDiffer(deep.WithNilPointersAreZero(true))
+	// JSON null and false are different values, even when nil pointers
+	// are treated as zero.
+	null := map[string]any{"enabled": nil}
+	disabled := map[string]any{"enabled": false}
+	if d.Equal(null, disabled) == nil {
+		t.Error("nil interface compared equal to false")
+	}
+	if d.Equal(disabled, null) == nil {
+		t.Error("false compared equal to a nil interface")
+	}
+
+	// A typed nil pointer inside an interface still gets the option.
+	typedNil := map[string]any{"enabled": (*bool)(nil)}
+	if diff := d.Equal(null, typedNil); diff != nil {
+		t.Errorf("unexpected difference for nil pointer: %v", diff)
+	}
+}

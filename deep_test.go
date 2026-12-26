@@ -382,18 +382,46 @@ func TestChannelIdentity(t *testing.T) {
 	}
 }
 
-func TestNotHandled(t *testing.T) {
-	// UnsafePointer is pretty much the only kind not handled now
-	v := []int{1}
-	a := unsafe.Pointer(&v)
-	b := unsafe.Pointer(&v)
-	// UnsafePointer added in Go 1.88. Use these lines once this pkg
-	// no longer supports Go 1.17.
-	// a := reflect.ValueOf(v).UnsafePointer()
-	// b := reflect.ValueOf(v).UnsafePointer()
-	diff := deep.Equal(a, b)
-	if len(diff) > 0 {
-		t.Error("got diffs:", diff)
+func TestUnsafePointer(t *testing.T) {
+	// Unsafe pointers compare by identity, like channels and
+	// reflect.DeepEqual: only the same address (or both nil) is equal.
+	x, y := 1, 2
+	px, py := unsafe.Pointer(&x), unsafe.Pointer(&y)
+	for _, tc := range []struct {
+		name     string
+		a, b     unsafe.Pointer
+		wantDiff int
+	}{
+		{name: "both nil"},
+		{name: "same pointer", a: px, b: px},
+		{name: "distinct pointers", a: px, b: py, wantDiff: 1},
+		{name: "nil and non-nil", b: px, wantDiff: 1},
+		{name: "non-nil and nil", a: px, wantDiff: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if diff := deep.Equal(tc.a, tc.b); len(diff) != tc.wantDiff {
+				t.Errorf("got %d differences %v, want %d", len(diff), diff, tc.wantDiff)
+			}
+			type record struct{ Ptr unsafe.Pointer }
+			if diff := deep.Equal(record{tc.a}, record{tc.b}); len(diff) != tc.wantDiff {
+				t.Errorf("struct field: got %d differences %v, want %d", len(diff), diff, tc.wantDiff)
+			}
+		})
+	}
+
+	// A named unsafe pointer type and an unexported field compare the same way.
+	type ptr unsafe.Pointer
+	if diff := deep.Equal(ptr(px), ptr(py)); len(diff) != 1 {
+		t.Errorf("named type: got %d differences %v, want 1", len(diff), diff)
+	}
+	type hidden struct{ ptr unsafe.Pointer }
+	deep.CompareUnexportedFields = true
+	defer func() { deep.CompareUnexportedFields = false }()
+	if diff := deep.Equal(hidden{px}, hidden{py}); len(diff) != 1 {
+		t.Errorf("unexported field: got %d differences %v, want 1", len(diff), diff)
+	}
+	if diff := deep.Equal(hidden{px}, hidden{px}); len(diff) != 0 {
+		t.Errorf("unexported field same pointer: got %d differences %v, want 0", len(diff), diff)
 	}
 }
 

@@ -2,6 +2,7 @@ package deep_test
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 	"time"
 
@@ -144,6 +145,65 @@ func TestDiffer_WithInlineTesting(t *testing.T) {
 	}
 	if len(m.errArgs) != 0 {
 		t.Errorf("got error args, expected none: %v", m.errArgs)
+	}
+}
+
+func TestDiffer_CyclicDiffValue(t *testing.T) {
+	d := deep.NewDiffer()
+	selfMap := func() map[string]any {
+		m := map[string]any{}
+		m["self"] = m
+		return m
+	}
+	selfSlice := func() []any {
+		s := make([]any, 1)
+		s[0] = s
+		return s
+	}
+
+	for _, test := range []struct {
+		name string
+		a, b any
+		want []string
+	}{
+		{
+			name: "cyclic map only in b",
+			a:    selfMap(),
+			b: func() any {
+				m := selfMap()
+				m["x"] = m
+				return m
+			}(),
+			want: []string{"map[x]: <does not have key> != <map[string]interface {}>"},
+		},
+		{
+			name: "cyclic map only in a",
+			a: func() any {
+				m := selfMap()
+				m["x"] = m
+				return m
+			}(),
+			b:    selfMap(),
+			want: []string{"map[x]: <map[string]interface {}> != <does not have key>"},
+		},
+		{
+			name: "cyclic slice only in b",
+			a:    []any{},
+			b:    []any{selfSlice()},
+			want: []string{"slice[0]: <no value> != <[]interface {}>"},
+		},
+		{
+			name: "cyclic slice only in a",
+			a:    []any{selfSlice()},
+			b:    []any{},
+			want: []string{"slice[0]: <[]interface {}> != <no value>"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := []string(d.Equal(test.a, test.b)); !reflect.DeepEqual(got, test.want) {
+				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
 	}
 }
 

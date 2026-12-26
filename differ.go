@@ -100,7 +100,9 @@ func WithNilPointersAreZero(b bool) Opt {
 // []int{1, 2} and []int{2, 1} are equal. Only slices of primitive scalars
 // like numbers and strings are supported. Slices of complex types,
 // like []T where T is a struct, are undefined because Equal does not
-// recurse into the slice value when this flag is enabled.
+// recurse into the slice value when this flag is enabled. Slices with
+// elements that cannot be map keys, like maps and slices, are compared in
+// order instead, so reordering those elements reports a diff.
 func WithIgnoreSliceOrder(b bool) Opt {
 	return func(d *Differ) {
 		d.ignoreSliceOrder = b

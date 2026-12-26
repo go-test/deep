@@ -70,7 +70,9 @@ const (
 	// []int{1, 2} and []int{2, 1} are equal. Only slices of primitive scalars
 	// like numbers and strings are supported. Slices of complex types,
 	// like []T where T is a struct, are undefined because Equal does not
-	// recurse into the slice value when this flag is enabled.
+	// recurse into the slice value when this flag is enabled. Slices with
+	// elements that cannot be map keys, like maps and slices, are compared in
+	// order instead, so reordering those elements reports a diff.
 	FLAG_IGNORE_SLICE_ORDER
 )
 
@@ -88,6 +90,7 @@ type cmp struct {
 	floatFormat string
 	conf        Differ
 	active      map[referenceVisit]bool
+	safeDiffs   bool
 }
 
 var errorType = reflect.TypeFor[error]() // https://blog.carlana.net/post/2024/golang-reflect-type-for/
@@ -130,6 +133,16 @@ func nilDiffValues(other interface{}) (string, interface{}) {
 	}
 	// Keep the existing diagnostic when the other value is non-nil.
 	return "<nil pointer>", other
+}
+
+// sliceValuesHashable reports whether every element can be used as a map key.
+func sliceValuesHashable(s reflect.Value) bool {
+	for i := range s.Len() {
+		if v := s.Index(i); !v.CanInterface() || !v.Comparable() {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *cmp) equals(a, b reflect.Value, level int) {
@@ -420,7 +433,7 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			return
 		}
 
-		if c.conf.ignoreSliceOrder {
+		if c.conf.ignoreSliceOrder && sliceValuesHashable(a) && sliceValuesHashable(b) {
 			// Compare slices by value and value count; ignore order.
 			// Value equality is implicitly established by the maps:
 			// any value v1 will hash to the same map value if it's equal
@@ -438,6 +451,12 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			c.cmpMapValueCounts(am, bm, true)  // a cmp b
 			c.cmpMapValueCounts(bm, am, false) // b cmp a
 		} else {
+			if c.conf.ignoreSliceOrder {
+				// There is no safe key for pairing unhashable elements, so compare them by position.
+				previousSafeDiffs := c.safeDiffs
+				c.safeDiffs = true
+				defer func() { c.safeDiffs = previousSafeDiffs }()
+			}
 			// Compare slices by order
 			for i := range max(aLen, bLen) {
 				c.push(fmt.Sprintf("slice[%d]", i))
@@ -564,12 +583,37 @@ func (c *cmp) pop() {
 }
 
 func (c *cmp) saveDiff(aval, bval any) {
+	if c.safeDiffs {
+		aval = safeDiffValue(aval)
+		bval = safeDiffValue(bval)
+	}
 	if len(c.buff) > 0 {
 		varName := strings.Join(c.buff, ".")
 		c.diff = append(c.diff, fmt.Sprintf("%s: %v != %v", varName, aval, bval))
 	} else {
 		c.diff = append(c.diff, fmt.Sprintf("%v != %v", aval, bval))
 	}
+}
+
+// safeDiffValue keeps ordered fallback diffs from printing cyclic composites.
+func safeDiffValue(v any) any {
+	rv, _ := v.(reflect.Value)
+	if isNilElem(rv) {
+		return v
+	}
+	if rv.Kind() == reflect.Interface {
+		rv = rv.Elem()
+	}
+	switch rv.Kind() {
+	case reflect.Array, reflect.Map, reflect.Pointer, reflect.Slice, reflect.Struct:
+		if rv.CanInterface() {
+			if _, ok := rv.Interface().(fmt.Stringer); ok {
+				return v // e.g. time.Time and net.IP
+			}
+		}
+		return fmt.Sprintf("<%s>", rv.Type())
+	}
+	return v
 }
 
 func (c *cmp) cmpMapValueCounts(am, bm map[any]int, a2b bool) {

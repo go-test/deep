@@ -97,12 +97,10 @@ func WithNilPointersAreZero(b bool) Opt {
 }
 
 // WithIgnoreSliceOrder causes Equal to ignore slice order so that
-// []int{1, 2} and []int{2, 1} are equal. Only slices of primitive scalars
-// like numbers and strings are supported. Slices of complex types,
-// like []T where T is a struct, are undefined because Equal does not
-// recurse into the slice value when this flag is enabled. Slices with
-// elements that cannot be map keys, like maps and slices, are compared in
-// order instead, so reordering those elements reports a diff.
+// []int{1, 2} and []int{2, 1} are equal. Values of any type are supported and
+// compared the same as when order is not ignored. But values that are not
+// simple scalars, like structs and pointers, can be slow to compare in large
+// slices because each value might be compared to every other value.
 func WithIgnoreSliceOrder(b bool) Opt {
 	return func(d *Differ) {
 		d.ignoreSliceOrder = b
@@ -311,6 +309,18 @@ func (d Differ) diff(a, b any) Diff {
 		return c.diff // diffs
 	}
 	return nil // no diffs
+}
+
+func nilDiffValues(other any) (string, any) {
+	v := reflect.ValueOf(other)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+		if v.IsZero() {
+			return "<nil>", fmt.Sprintf("(%T)(nil)", other)
+		}
+	}
+	// Keep the existing diagnostic when the other value is non-nil.
+	return "<nil pointer>", other
 }
 
 // T is the subset of standard library testing.T that WithInlineTesting needs.

@@ -132,6 +132,18 @@ func nilDiffValues(other interface{}) (string, interface{}) {
 	return "<nil pointer>", other
 }
 
+func (c *cmp) equalFloat(a, b float64) bool {
+	if a == b {
+		return true
+	}
+
+	// Round to FloatPrecision decimal places, as for issue 30. Formatting
+	// keeps the sign even when both values round to zero (e.g. -0.00 and 0.00).
+	x := fmt.Sprintf(c.floatFormat, a)
+	y := fmt.Sprintf(c.floatFormat, b)
+	return x == y || (strings.Trim(x, "-0.") == "" && strings.Trim(y, "-0.") == "")
+}
+
 func (c *cmp) equals(a, b reflect.Value, level int) {
 	if c.conf.maxDepth > 0 && uint(level) > c.conf.maxDepth {
 		c.logError(ErrMaxRecursion)
@@ -460,33 +472,12 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	/////////////////////////////////////////////////////////////////////
 
 	case reflect.Float32, reflect.Float64:
-		// Equal numeric values include positive and negative zero, whose
-		// formatted strings differ.
-		if a.Float() == b.Float() {
-			return
-		}
-		// Round floats to FloatPrecision decimal places to compare with
-		// user-defined precision. As is commonly know, floats have "imprecision"
-		// such that 0.1 becomes 0.100000001490116119384765625. This cannot
-		// be avoided; it can only be handled. Issue 30 suggested that floats
-		// be compared using an epsilon: equal = |a-b| < epsilon.
-		// In many cases the result is the same, but I think epsilon is a little
-		// less clear for users to reason about. See issue 30 for details.
-		aval := fmt.Sprintf(c.floatFormat, a.Float())
-		bval := fmt.Sprintf(c.floatFormat, b.Float())
-		if aval != bval {
+		if !c.equalFloat(a.Float(), b.Float()) {
 			c.saveDiff(a.Float(), b.Float())
 		}
 	case reflect.Complex64, reflect.Complex128:
-		// Compare real and imaginary parts like floats.
 		aval, bval := a.Complex(), b.Complex()
-		if aval == bval {
-			return
-		}
-		if (real(aval) != real(bval) &&
-			fmt.Sprintf(c.floatFormat, real(aval)) != fmt.Sprintf(c.floatFormat, real(bval))) ||
-			(imag(aval) != imag(bval) &&
-				fmt.Sprintf(c.floatFormat, imag(aval)) != fmt.Sprintf(c.floatFormat, imag(bval))) {
+		if !c.equalFloat(real(aval), real(bval)) || !c.equalFloat(imag(aval), imag(bval)) {
 			c.saveDiff(aval, bval)
 		}
 	case reflect.Bool:

@@ -23,6 +23,25 @@ func TestDiffer(t *testing.T) {
 	}
 }
 
+func TestDiffer_RoundedZero(t *testing.T) {
+	d := deep.NewDiffer(deep.WithFloatPrecision(2))
+	for _, tc := range []struct {
+		a, b  any
+		equal bool
+	}{
+		{-0.004, 0.0, true},
+		{float32(-0.004), float32(0.004), true},
+		{complex(-0.004, 1), complex(0.004, 1), true},
+		{complex(1, -0.004), complex(1, 0), true},
+		{-0.006, 0.006, false},
+		{complex(-0.004, 1), complex(0.004, 2), false},
+	} {
+		if diff := d.Equal(tc.a, tc.b); (diff == nil) != tc.equal {
+			t.Errorf("comparing %v and %v: got %v, want equal=%v", tc.a, tc.b, diff, tc.equal)
+		}
+	}
+}
+
 func TestDiffer_WithTimePrecision(t *testing.T) {
 	type record struct{ At time.Time }
 	original := record{At: time.Unix(10, 1234).UTC()}

@@ -255,10 +255,13 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		if bElem {
 			b = b.Elem()
 		}
-		if aElem && c.conf.nilPointersAreZero && !a.IsValid() && b.IsValid() {
+		// A nil interface has no concrete type. Only substitute a zero
+		// when comparing pointers, including pointers held in interfaces.
+		comparePointers := aKind == reflect.Pointer || a.Kind() == reflect.Pointer || b.Kind() == reflect.Pointer
+		if c.conf.nilPointersAreZero && comparePointers && !a.IsValid() && b.IsValid() {
 			a = reflect.Zero(b.Type())
 		}
-		if bElem && c.conf.nilPointersAreZero && !b.IsValid() && a.IsValid() {
+		if c.conf.nilPointersAreZero && comparePointers && !b.IsValid() && a.IsValid() {
 			b = reflect.Zero(a.Type())
 		}
 		c.equals(a, b, level+1)

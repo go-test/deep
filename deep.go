@@ -772,6 +772,7 @@ func hasCycle(v reflect.Value, active map[sliceOrMap]bool) bool {
 				return true
 			}
 		}
+	}
 	return false
 }
 

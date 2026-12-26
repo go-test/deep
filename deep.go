@@ -57,7 +57,9 @@ var (
 	// ErrTypeMismatch is logged when Equal passed two different types of values.
 	ErrTypeMismatch = errors.New("variables are different reflect.Type")
 
-	// ErrNotHandled is logged when a primitive Go kind is not handled.
+	// ErrNotHandled was logged when a primitive Go kind was not handled.
+	// Every reflect.Kind is handled now, so it is retained only for API
+	// compatibility.
 	ErrNotHandled = errors.New("cannot compare the reflect.Kind")
 )
 
@@ -505,7 +507,9 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		if a.String() != b.String() {
 			c.saveDiff(a.String(), b.String())
 		}
-	case reflect.Chan:
+	case reflect.Chan, reflect.UnsafePointer:
+		// Channels and unsafe pointers compare by identity, as in
+		// reflect.DeepEqual; there is no pointee to recurse into.
 		if a.Pointer() != b.Pointer() {
 			c.saveDiff(a, b)
 		}
@@ -522,9 +526,9 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 				c.saveDiff(aVal, bVal)
 			}
 		}
-	default:
-		c.logError(ErrNotHandled)
 	}
+	// No default: the switch above handles every reflect.Kind that can
+	// reach it (Invalid, Pointer, and Interface return earlier).
 }
 
 // equalMethod returns the Equal method of a, or the zero Value if a has none or

@@ -1,6 +1,6 @@
-// Package deep provides function deep.Equal which is like reflect.DeepEqual but
-// returns a list of differences. This is helpful when comparing complex types
-// like structures and maps.
+// Package deep provides function deep.Equal which is like reflect.DeepEqual
+// but returns a list of differences. This is helpful when comparing complex
+// types like structures and maps.
 package deep
 
 import (
@@ -67,15 +67,15 @@ const (
 	FLAG_NONE byte = iota
 
 	// FLAG_IGNORE_SLICE_ORDER causes Equal to ignore slice order so that
-	// []int{1, 2} and []int{2, 1} are equal. Only slices of primitive scalars
-	// like numbers and strings are supported. Slices of complex types,
-	// like []T where T is a struct, are undefined because Equal does not
-	// recurse into the slice value when this flag is enabled.
+	// []int{1, 2} and []int{2, 1} are equal. Values of any type are supported and
+	// compared the same as when order is not ignored. But values that are not
+	// simple scalars, like structs and pointers, can be slow to compare in large
+	// slices because each value might be compared to every other value.
 	FLAG_IGNORE_SLICE_ORDER
 )
 
 // referenceVisit identifies a pair on the current comparison path. Tracking
-// pairs, rather than individual pointers, preserves comparisons of shared nodes.
+// pairs rather than individual pointers preserves comparisons of shared nodes.
 type referenceVisit struct {
 	a, b       uintptr
 	typ        reflect.Type
@@ -88,6 +88,7 @@ type cmp struct {
 	floatFormat string
 	conf        Differ
 	active      map[referenceVisit]bool
+	ignoreDiff  bool // see isEqual
 }
 
 var errorType = reflect.TypeFor[error]() // https://blog.carlana.net/post/2024/golang-reflect-type-for/
@@ -118,18 +119,6 @@ func hasFlag(flags []any, flag byte) bool {
 		v, ok := i.(byte)
 		return ok && v == flag
 	})
-}
-
-func nilDiffValues(other interface{}) (string, interface{}) {
-	v := reflect.ValueOf(other)
-	switch v.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
-		if v.IsZero() {
-			return "<nil>", fmt.Sprintf("(%T)(nil)", other)
-		}
-	}
-	// Keep the existing diagnostic when the other value is non-nil.
-	return "<nil pointer>", other
 }
 
 func (c *cmp) equals(a, b reflect.Value, level int) {
@@ -196,8 +185,9 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		return
 	}
 
-	// A repeated reference pair closes a cycle already being compared. Remove it
-	// on return so shared nodes still report differences on every acyclic path.
+	// A repeated reference pair closes a cycle already being compared.
+	// Remove it on return so shared nodes still report differences on every
+	// acyclic path.
 	switch aKind {
 	case reflect.Ptr, reflect.Map, reflect.Slice:
 		visit := referenceVisit{a: a.Pointer(), b: b.Pointer(), typ: aType}
@@ -408,12 +398,12 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			}
 		}
 
-		// Equal if same underlying pointer and same length, this latter handles
+		// Equal if same underlying pointer and same length, the latter handles
 		//   foo := []int{1, 2, 3, 4}
 		//   a := foo[0:2] // == {1,2}
-		//   b := foo[2:4] // == {3,4}
-		// a and b are same pointer but different slices (lengths) of the underlying
-		// array, so not equal.
+		//   b := foo[0:4] // == {1,2,3,4}
+		// a and b have the same pointer (&foo[0]) but different lengths, so they're
+		// not equal.
 		aLen := a.Len()
 		bLen := b.Len()
 		if a.Pointer() == b.Pointer() && aLen == bLen {
@@ -421,22 +411,7 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		}
 
 		if c.conf.ignoreSliceOrder {
-			// Compare slices by value and value count; ignore order.
-			// Value equality is implicitly established by the maps:
-			// any value v1 will hash to the same map value if it's equal
-			// to another value v2. Then equality is determined by value
-			// count: presuming v1==v2, then the slices are equal if there
-			// are equal numbers of v1 in each slice.
-			am := map[any]int{}
-			for i := 0; i < a.Len(); i++ {
-				am[a.Index(i).Interface()] += 1
-			}
-			bm := map[any]int{}
-			for i := 0; i < b.Len(); i++ {
-				bm[b.Index(i).Interface()] += 1
-			}
-			c.cmpMapValueCounts(am, bm, true)  // a cmp b
-			c.cmpMapValueCounts(bm, am, false) // b cmp a
+			c.compareSlicesUnordered(a, b, level)
 		} else {
 			// Compare slices by order
 			for i := range max(aLen, bLen) {
@@ -564,6 +539,12 @@ func (c *cmp) pop() {
 }
 
 func (c *cmp) saveDiff(aval, bval any) {
+	if c.ignoreDiff {
+		// Only the number of diffs matters, so don't format values, which is
+		// slow and recurses forever if a value contains itself
+		c.diff = append(c.diff, "")
+		return
+	}
 	if len(c.buff) > 0 {
 		varName := strings.Join(c.buff, ".")
 		c.diff = append(c.diff, fmt.Sprintf("%s: %v != %v", varName, aval, bval))
@@ -572,26 +553,209 @@ func (c *cmp) saveDiff(aval, bval any) {
 	}
 }
 
-func (c *cmp) cmpMapValueCounts(am, bm map[any]int, a2b bool) {
-	for v := range am {
-		if len(c.diff) >= MaxDiff {
-			return
-		}
-		aCount, _ := am[v]
-		bCount, _ := bm[v]
+// sliceValue is a value in a slice compared by compareSlicesUnordered, and
+// the number of times it occurs in each slice.
+type sliceValue struct {
+	v      reflect.Value // as in the slice, so maybe an interface
+	aCount int
+	bCount int
+	scalar bool
+}
 
-		if aCount != bCount {
-			c.push(fmt.Sprintf("(unordered) slice[]=%v: value count", v))
-			if a2b {
-				c.saveDiff(fmt.Sprintf("%d", aCount), fmt.Sprintf("%d", bCount))
-			} else {
-				c.saveDiff(fmt.Sprintf("%d", bCount), fmt.Sprintf("%d", aCount))
-			}
-			c.pop()
+// compareSlicesUnordered compares slices a and b by value and value count,
+// ignoring order. Values that are equal by == are matched first by using
+// them as map keys, which is fast. But values can be equal without being ==
+// (e.g. pointers to equal structs) and some cannot be map keys (e.g. maps
+// and slices). So the remaining values are matched by comparing each one in
+// a to each one in b.
+//
+// Read ignore-slice-order.md for a detailed explanation.
+func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
+	elem := func(v reflect.Value) reflect.Value {
+		if v.Kind() == reflect.Interface && !v.IsNil() {
+			return v.Elem()
 		}
-		delete(am, v)
-		delete(bm, v)
+		return v
 	}
+
+	// One entry per unique value if it can be a map key, else one entry per
+	// occurrence because there's no key to find an existing entry. In order
+	// seen so diffs are deterministic.
+	var values []*sliceValue
+	seen := map[any]*sliceValue{}
+	get := func(v reflect.Value) (u *sliceValue) {
+		// Check the value, not its type, because a comparable type like
+		// struct{ V any } is not comparable if V is a slice. And values
+		// from unexported fields cannot be map keys because Interface panics.
+		if v.CanInterface() && v.Comparable() {
+			// v can be a map key; return early if already seen
+			if u = seen[v.Interface()]; u != nil {
+				return u
+			}
+			// First time seeing v; save it to map and to values (below)
+			u = &sliceValue{
+				v:      v,
+				scalar: isScalar(elem(v)),
+			}
+			seen[v.Interface()] = u
+		} else {
+			u = &sliceValue{v: v} // v can't be a map key, save to values
+		}
+		values = append(values, u)
+		return
+	}
+
+	// Count values. Map keys are compared by ==, so this also matches values
+	// that are ==: they have the same entry, and it has aCount == bCount if
+	// the value occurs the same number of times in both slices.
+	for i := range a.Len() {
+		get(a.Index(i)).aCount++
+	}
+	for i := range b.Len() {
+		get(b.Index(i)).bCount++
+	}
+
+	// Match remaining values that aren't scalar. Scalars excluded because
+	// the map already matched them: equal scalars have the same entry, and
+	// a scalar never equals a non-scalar. So when bCount > aCount, it's a
+	// non-scalar `b` value that may or may not have an equal value in `a`.
+	var bValues []*sliceValue
+	for _, u := range values {
+		if u.bCount > u.aCount && !u.scalar {
+			bValues = append(bValues, u)
+		}
+	}
+
+	// Compare each non-scalar value v to each non-scalar value from b
+	for _, v := range values {
+		// Value already matched, or b has more of it
+		if v.scalar || v.aCount <= v.bCount {
+			continue
+		}
+		for _, bv := range bValues {
+			// bv already matched by a previous v. Not needed for correctness
+			// but avoids needless recheck of these values that were already
+			// found equal, i.e. instead of removing equal vals from the lists
+			// they're skipped over like this in loop iterations.
+			if bv.aCount == bv.bCount {
+				continue
+			}
+
+			// Deeply compare v and bv. If they're different types (and they
+			// can be, e.g. []any), isEqual returns quickly.
+			if c.isEqual(v.v, bv.v, level+1) {
+				// v and bv are equal but have different entries, so v also
+				// occurs in b, and bv also occurs in a. Match as many as both
+				// have left; any more is a diff (or matches another entry).
+				aLeft := v.aCount - v.bCount
+				bLeft := bv.bCount - bv.aCount
+				n := min(aLeft, bLeft)
+				v.bCount += n
+				bv.aCount += n
+				if v.aCount == v.bCount {
+					break // all of v matched; break bValues, next v
+				}
+			}
+		}
+	}
+
+	// Values that still don't have equal counts are diffs
+	for _, u := range values {
+		if u.aCount == u.bCount {
+			continue
+		}
+		v := elem(u.v)
+		var val any = v
+		if hasCycle(v, map[sliceOrMap]bool{}) {
+			val = fmt.Sprintf("<%s>", v.Type()) // fmt would recurse forever
+		}
+		c.push(fmt.Sprintf("(unordered) slice[]=%v: value count", val))
+		c.saveDiff(u.aCount, u.bCount)
+		c.pop()
+		if uint(len(c.diff)) >= c.conf.maxDiff {
+			break
+		}
+	}
+}
+
+// isEqual returns true if a and b are deeply equal without saving diffs in c.
+// It stops comparing and returns false on the first diff because it determines
+// only equality, not diffs. This is used by compareSlicesUnordered to compare
+// slice value pairs.
+func (c *cmp) isEqual(a, b reflect.Value, level int) bool {
+	c2 := &cmp{
+		conf:        c.conf, // copy
+		floatFormat: c.floatFormat,
+		active:      c.active, // shared to detect cycles
+		ignoreDiff:  true,     // need only count, not actual diffs
+	}
+	c2.conf.maxDiff = 1 // stop at first diff
+	c2.conf.logErrors = false
+	c2.equals(a, b, level)
+	return c2.diff == nil
+}
+
+// isScalar returns true of v is a scalar value that can be compared with ==.
+// Floats, although scalar, are not because of float precision, and neither
+// are types methods because of Equal. A nil interface is scalar because
+// there's no value to cmopare. (NilPointersAreZero applies only to pointers.)
+func isScalar(v reflect.Value) bool {
+	switch v.Kind() {
+	case reflect.Interface:
+		return v.IsNil()
+	case reflect.Bool, reflect.String,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		return v.NumMethod() == 0
+	}
+	return false
+}
+
+// sliceOrMap identifies a slice or map on the current path in hasCycle.
+type sliceOrMap struct {
+	ptr uintptr
+	len int
+}
+
+// hasCycle reports whether v is or has a slice or map that contains itself.
+// Pointers are not followed because fmt prints nested pointers as addresses.
+func hasCycle(v reflect.Value, active map[sliceOrMap]bool) bool {
+	switch v.Kind() {
+	case reflect.Slice, reflect.Map:
+		id := sliceOrMap{v.Pointer(), v.Len()}
+		if v.Len() == 0 {
+			return false
+		}
+		if active[id] {
+			return true
+		}
+		active[id] = true
+		defer delete(active, id)
+	}
+
+	switch v.Kind() {
+	case reflect.Interface:
+		return hasCycle(v.Elem(), active)
+	case reflect.Slice, reflect.Array:
+		for i := range v.Len() {
+			if hasCycle(v.Index(i), active) {
+				return true
+			}
+		}
+	case reflect.Map:
+		for entries := v.MapRange(); entries.Next(); {
+			if hasCycle(entries.Value(), active) {
+				return true
+			}
+		}
+	case reflect.Struct:
+		for i := range v.NumField() {
+			if hasCycle(v.Field(i), active) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *cmp) logError(err error) {

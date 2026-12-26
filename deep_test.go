@@ -8,6 +8,7 @@ import (
 	"math"
 	"net"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -1649,9 +1650,6 @@ func TestSliceOrderString(t *testing.T) {
 
 func TestSliceOrderStruct(t *testing.T) {
 	// https://github.com/go-test/deep/issues/28
-	// This is NOT supported but Go is so wonderful that it just happens to work.
-	// But again: not supported. So if this test starts to fail or be a problem,
-	// it can and should be removed because the docs say it's not supported.
 	type T struct{ i int }
 	a := []T{
 		{i: 1},
@@ -1665,6 +1663,194 @@ func TestSliceOrderStruct(t *testing.T) {
 	if len(diff) != 0 {
 		t.Fatalf("expected 0 diff, got %d: %s", len(diff), diff)
 	}
+}
+
+func Test_Slices_Unordered(t *testing.T) {
+	equal := func(a, b any, opts ...deep.Opt) []string {
+		return deep.NewDiffer(append(opts, deep.WithIgnoreSliceOrder(true))...).Equal(a, b)
+	}
+	check := func(t *testing.T, got []string, want ...string) {
+		t.Helper()
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+
+	t.Run("unhashable values", func(t *testing.T) {
+		a := []any{map[string]int{"x": 1}, map[string]int{"y": 2}}
+		b := []any{map[string]int{"x": 1}, map[string]int{"y": 2}}
+		check(t, equal(a, b))
+
+		b = []any{map[string]int{"y": 2}, map[string]int{"x": 1}}
+		check(t, equal(a, b))
+		check(t, deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER))
+
+		b = []any{map[string]int{"y": 2}, map[string]int{"x": 3}}
+		check(t, equal(a, b),
+			"(unordered) slice[]=map[x:1]: value count: 1 != 0",
+			"(unordered) slice[]=map[x:3]: value count: 0 != 1")
+	})
+
+	t.Run("nil interface values", func(t *testing.T) {
+		check(t, equal([]any{nil, 1}, []any{1, nil}))
+		check(t, equal([]any{nil, 1}, []any{1}), "(unordered) slice[]=<nil>: value count: 1 != 0")
+	})
+
+	t.Run("interface field holding slice", func(t *testing.T) {
+		type item struct{ Payload any }
+		check(t, equal([]item{{1}, {"x"}}, []item{{"x"}, {1}}))
+		check(t, equal([]item{{[]int{1}}}, []item{{[]int{1}}}))
+		check(t, equal([]item{{[]int{1}}, {"x"}}, []item{{"x"}, {[]int{1}}}))
+		check(t, equal([]item{{[]int{1}}}, []item{{[]int{2}}}),
+			"(unordered) slice[]={[1]}: value count: 1 != 0",
+			"(unordered) slice[]={[2]}: value count: 0 != 1")
+	})
+
+	t.Run("cycles", func(t *testing.T) {
+		a := make([]any, 1)
+		a[0] = a
+		b := make([]any, 1)
+		b[0] = b
+		check(t, equal(a, b))
+		check(t, equal(a, []any{1}),
+			"(unordered) slice[]=<[]interface {}>: value count: 1 != 0",
+			"(unordered) slice[]=1: value count: 0 != 1")
+
+		var nilInner []any
+		check(t, equal([]any{nilInner}, []any{b}),
+			"(unordered) slice[]=[]: value count: 1 != 0",
+			"(unordered) slice[]=<[]interface {}>: value count: 0 != 1")
+		check(t, equal(a, []any{}), "(unordered) slice[]=<[]interface {}>: value count: 1 != 0")
+
+		m := map[string]any{}
+		m["self"] = []any{struct{ M any }{m}}
+		check(t, equal([]any{m}, []any{}), "(unordered) slice[]=<map[string]interface {}>: value count: 1 != 0")
+	})
+
+	t.Run("unmatched nil and pointer", func(t *testing.T) {
+		var nilPtr *int
+		ptr := new(int)
+		unhashable := map[string]int{"x": 1}
+		for _, test := range []struct {
+			missing any
+			want    string
+		}{
+			{nil, "<nil>"},
+			{nilPtr, "<nil>"},
+			{ptr, fmt.Sprintf("%v", ptr)},
+		} {
+			check(t, equal([]any{unhashable, test.missing}, []any{unhashable}),
+				"(unordered) slice[]="+test.want+": value count: 1 != 0")
+		}
+	})
+
+	t.Run("stringers", func(t *testing.T) {
+		t1 := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		t2 := t1.Add(time.Hour)
+		ip1, ip2 := net.IPv4(10, 0, 0, 1), net.IPv4(10, 0, 0, 2)
+		a := []any{map[string]any{"at": t1}, map[string]any{"ip": ip1}, ip1}
+		b := []any{map[string]any{"at": t2}, map[string]any{"ip": ip2}, t1}
+		var want []string
+		for _, v := range a {
+			want = append(want, fmt.Sprintf("(unordered) slice[]=%v: value count: 1 != 0", v))
+		}
+		for _, v := range b {
+			want = append(want, fmt.Sprintf("(unordered) slice[]=%v: value count: 0 != 1", v))
+		}
+		check(t, equal(a, b), want...)
+	})
+
+	t.Run("max diff", func(t *testing.T) {
+		a := []any{map[string]int{"a": 1}, map[string]int{"b": 2}, map[string]int{"c": 3}}
+		b := []any{map[string]int{"a": 4}, map[string]int{"b": 5}, map[string]int{"c": 6}}
+		if diff := equal(a, b, deep.WithMaxDiff(2)); len(diff) != 2 {
+			t.Errorf("got %d diffs, want 2: %v", len(diff), diff)
+		}
+		// WithMaxDiff, not global MaxDiff (10), with hashable values
+		x, y := make([]int, 20), make([]int, 20)
+		for i := range x {
+			x[i], y[i] = i, i+100
+		}
+		for _, max := range []uint{2, 15} {
+			if diff := equal(x, y, deep.WithMaxDiff(max)); uint(len(diff)) != max {
+				t.Errorf("got %d diffs, want %d: %v", len(diff), max, diff)
+			}
+		}
+	})
+
+	// Values that are equal but not ==
+	t.Run("equal like ordered", func(t *testing.T) {
+		type P struct{ N int }
+		type U struct{ N, n int }
+		now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		zone := time.FixedZone("test", 3600)
+		check(t, equal([]*P{{1}, {2}}, []*P{{2}, {1}}))
+		check(t, equal([]U{{1, 1}, {2, 2}}, []U{{2, 0}, {1, 0}}))
+		check(t, equal([]time.Time{now, now.Add(1)}, []time.Time{now.Add(1).In(zone), now.In(zone)}))
+		check(t, equal([]float64{1.00000000001, 2}, []float64{2, 1.00000000002}))
+		check(t, equal([]float64{math.NaN(), 1}, []float64{1, math.NaN()}))
+		check(t, equal([]equalFoldString{"A", "b"}, []equalFoldString{"B", "a"}))
+		// Different types of errors with same string, in []error, are equal
+		check(t, equal([]error{errors.New("a"), errors.New("b")}, []error{fmt.Errorf("b"), fmt.Errorf("%w", errors.New("a"))}))
+		zero := 0
+		check(t, equal([]*int{nil, nil}, []*int{&zero, nil}, deep.WithNilPointersAreZero(true)))
+		check(t, equal([]*P{{1}, {2}}, []*P{{2}, {3}}),
+			"(unordered) slice[]=&{1}: value count: 1 != 0",
+			"(unordered) slice[]=&{3}: value count: 0 != 1")
+	})
+
+	// NilPointersAreZero applies to nil pointers, not nil interfaces
+	t.Run("nil interface is not zero", func(t *testing.T) {
+		opt := deep.WithNilPointersAreZero(true)
+		check(t, equal([]any{0, 1}, []any{1, nil}, opt),
+			"(unordered) slice[]=0: value count: 1 != 0",
+			"(unordered) slice[]=<nil>: value count: 0 != 1")
+		check(t, equal([]any{1, nil}, []any{0, 1}, opt),
+			"(unordered) slice[]=<nil>: value count: 1 != 0",
+			"(unordered) slice[]=0: value count: 0 != 1")
+	})
+
+	// Counts include values that are equal but not ==
+	t.Run("counts", func(t *testing.T) {
+		x, y := 1.00000000001, 1.00000000002
+		check(t, equal([]float64{x, x, x}, []float64{y}), "(unordered) slice[]=1.00000000001: value count: 3 != 1")
+		check(t, equal([]float64{x}, []float64{y, y, y}), "(unordered) slice[]=1.00000000002: value count: 1 != 3")
+
+		// Same pointer more than once is one entry with count > 1
+		type P struct{ N int }
+		p, q, r := &P{1}, &P{1}, &P{1}
+		check(t, equal([]*P{p, p}, []*P{q, q}))
+		check(t, equal([]*P{p, p, q}, []*P{p, r, r})) // p partly matched by ==, so needs only one r
+		check(t, equal([]*P{p, p, p}, []*P{q}), "(unordered) slice[]=&{1}: value count: 3 != 1")
+	})
+
+	t.Run("nested", func(t *testing.T) {
+		check(t, equal([][]int{{1, 2}, {3, 4}}, [][]int{{4, 3}, {2, 1}}))
+		check(t, equal([][][]int{{{1, 2}, {3}}, {{4}}}, [][][]int{{{4}}, {{3}, {2, 1}}}))
+		check(t, equal([][]int{{1}, {1}, {2}}, [][]int{{1}, {2}, {2}}),
+			"(unordered) slice[]=[1]: value count: 1 != 0",
+			"(unordered) slice[]=[2]: value count: 0 != 1")
+	})
+
+	t.Run("functions", func(t *testing.T) {
+		f, g := func() {}, func() {}
+		check(t, equal([]func(){f}, []func(){g}))
+		if diff := equal([]func(){f}, []func(){g, g}); len(diff) != 1 {
+			t.Errorf("got %d diffs, want 1: %v", len(diff), diff)
+		}
+		if diff := equal([]func(){f}, []func(){f}, deep.WithCompareFunctions(true)); len(diff) != 2 {
+			t.Errorf("got %d diffs, want 2: %v", len(diff), diff)
+		}
+	})
+
+	t.Run("unexported field", func(t *testing.T) {
+		type T struct{ v []int }
+		opt := deep.WithCompareUnexportedFields(true)
+		check(t, equal(T{[]int{1, 2}}, T{[]int{2, 1}}, opt))
+		check(t, equal(T{[]int{1, 2}}, T{[]int{2, 2}}, opt),
+			"v.(unordered) slice[]=1: value count: 1 != 0",
+			"v.(unordered) slice[]=2: value count: 0 != 1")
+	})
 }
 
 func TestNilPointersAreZero(t *testing.T) {
@@ -2052,11 +2238,11 @@ func TestSliceOrderMaxDiff(t *testing.T) {
 			a: []int{1, 2, 3}, b: []int{4, 5, 6},
 		},
 		{
-			name: "zero retains unordered behavior", limit: 0, wantCount: 0,
+			name: "zero stops at first diff like ordered", limit: 0, wantCount: 1,
 			a: []int{1, 2, 3}, b: []int{4, 5, 6},
 		},
 		{
-			name: "negative retains unordered behavior", limit: -1, wantCount: 0,
+			name: "negative is unlimited like ordered", limit: -1, wantCount: 6,
 			a: []int{1, 2, 3}, b: []int{4, 5, 6},
 		},
 	} {

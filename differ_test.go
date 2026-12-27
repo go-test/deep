@@ -146,3 +146,14 @@ func TestDiffer_WithInlineTesting(t *testing.T) {
 		t.Errorf("got error args, expected none: %v", m.errArgs)
 	}
 }
+
+func TestEqualfRepeatedPlaceholder(t *testing.T) {
+	m := &mockT{}
+	d := deep.Testing(m)
+	d.Equalf("10%", "20%", "%s: {diff} / {diff}", "progress")
+	got := fmt.Sprintf(m.errFormat, m.errArgs...)
+	want := "progress: [10% != 20%] / [10% != 20%]"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

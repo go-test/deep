@@ -23,6 +23,25 @@ func TestDiffer(t *testing.T) {
 	}
 }
 
+func TestDiffer_ZeroMaxDiff(t *testing.T) {
+	type record struct{ A, B, C int }
+	for _, tc := range []struct {
+		a, b any
+		want string
+	}{
+		{record{1, 2, 3}, record{1, 4, 5}, "B: 2 != 4"},
+		{[]int{1, 2, 3}, []int{1, 4, 5}, "slice[1]: 2 != 4"},
+		{[3]int{1, 2, 3}, [3]int{1, 4, 5}, "array[1]: 2 != 4"},
+		{map[string]int{"a": 1}, map[string]int{"a": 1, "b": 2}, "map[b]: <does not have key> != 2"},
+	} {
+		for _, d := range []deep.Differ{{}, deep.NewDiffer(deep.WithMaxDiff(0))} {
+			if diff := d.Equal(tc.a, tc.b); len(diff) != 1 || diff[0] != tc.want {
+				t.Errorf("%T: got %q, want [%s]", tc.a, diff, tc.want)
+			}
+		}
+	}
+}
+
 func TestDiffer_WithTimePrecision(t *testing.T) {
 	type record struct{ At time.Time }
 	original := record{At: time.Unix(10, 1234).UTC()}

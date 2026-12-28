@@ -239,6 +239,14 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		}
 	}
 
+	if equal := c.conf.equalFuncs[aType]; equal != nil &&
+		a.CanInterface() && b.CanInterface() && !isNilElem(a) && !isNilElem(b) {
+		if !equal(a.Interface(), b.Interface()) {
+			c.saveDiff(diffValue(a), diffValue(b))
+		}
+		return
+	}
+
 	// Dereference pointers and interface{}
 	if aElem || bElem {
 		if aElem {
@@ -597,9 +605,13 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
 				return u
 			}
 			// First time seeing v; save it to map and to values (below)
+			// A custom comparison on the element or its concrete value
+			// can match values that differ under ==.
+			value := elem(v)
 			u = &sliceValue{
-				v:      v,
-				scalar: isScalar(elem(v)),
+				v: v,
+				scalar: isScalar(value) && c.conf.equalFuncs[v.Type()] == nil &&
+					c.conf.equalFuncs[value.Type()] == nil,
 			}
 			seen[v.Interface()] = u
 		} else {
@@ -668,11 +680,7 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
 		if u.aCount == u.bCount {
 			continue
 		}
-		v := elem(u.v)
-		var val any = v
-		if hasCycle(v, map[sliceOrMap]bool{}) {
-			val = fmt.Sprintf("<%s>", v.Type()) // fmt would recurse forever
-		}
+		val := diffValue(elem(u.v))
 		c.push(fmt.Sprintf("(unordered) slice[]=%v: value count", val))
 		c.saveDiff(u.aCount, u.bCount)
 		c.pop()
@@ -713,6 +721,14 @@ func isScalar(v reflect.Value) bool {
 		return v.NumMethod() == 0
 	}
 	return false
+}
+
+// diffValue avoids infinite recursion when fmt prints a self-referential value.
+func diffValue(v reflect.Value) any {
+	if hasCycle(v, map[sliceOrMap]bool{}) {
+		return fmt.Sprintf("<%s>", v.Type())
+	}
+	return v
 }
 
 // sliceOrMap identifies a slice or map on the current path in hasCycle.

@@ -74,6 +74,18 @@ func TestFoo(t *testing.T) {
 When `d.Equal` finds a diff, inline testing reports it at that line using `t.Errorf`.
 To add context to the failure message, use `d.Equalf(a, b, "test case %d failed: {diff}", i)`.
 
+For subtests, call `deep.Testing` **inside** the `t.Run` callback. A `Differ`
+keeps the `t` you pass it. If you use the parent’s `t`, a mismatch fails
+the parent while the subtest can still report `PASS`.
+
+```go
+func TestSubtests(t *testing.T) {
+    t.Run("trim", func(t *testing.T) {
+        deep.Testing(t).Equal(strings.TrimSpace(" foo "), "foo")
+    })
+}
+```
+
 Use `deep.NewDiffer(deep.WithTimePrecision(time.Microsecond))` to compare timestamps stored
 at microsecond precision. The option truncates both `time.Time` values before comparing them.
 

@@ -34,6 +34,7 @@ func WithTimePrecision(precision time.Duration) Opt {
 }
 
 // WithMaxDiff specifies the maximum number of differences to return.
+// A zero limit stops at the first difference.
 func WithMaxDiff(m uint) Opt {
 	return func(d *Differ) {
 		d.maxDiff = m
@@ -278,6 +279,8 @@ func (d Differ) Equalf(a, b any, format string, args ...any) Diff {
 //
 // Some differences may not be found if an error occurs.
 func (d Differ) diff(a, b any) Diff {
+	// Keep comparing equal elements until we find a difference, even with a zero limit.
+	d.maxDiff = max(d.maxDiff, 1)
 	aVal := reflect.ValueOf(a)
 	bVal := reflect.ValueOf(b)
 	c := &cmp{

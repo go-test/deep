@@ -576,6 +576,57 @@ type sliceValue struct {
 	scalar bool
 }
 
+// sliceValuePair identifies a pairing of a value from slice a with a
+// value from slice b in compareSlicesUnordered.
+type sliceValuePair struct{ v, bv *sliceValue }
+
+// findAugmentingMatch tries to match v (a value from slice a that still
+// needs a match) to a value in bValues, reassigning earlier matches to
+// other b values when that frees a pairing. It returns true if v got
+// one more match. visited prevents revisiting b values on one search
+// path; matched records how many occurrences of each pairing are
+// currently matched, and equal reports (cached) deep equality.
+func findAugmentingMatch(
+	v *sliceValue,
+	values, bValues []*sliceValue,
+	matched map[sliceValuePair]int,
+	equal func(v, bv *sliceValue) bool,
+	visited map[*sliceValue]bool,
+) bool {
+	for _, bv := range bValues {
+		if visited[bv] || !equal(v, bv) {
+			continue
+		}
+		visited[bv] = true
+		if bv.aCount < bv.bCount {
+			matched[sliceValuePair{v, bv}]++
+			v.bCount++
+			bv.aCount++
+			return true
+		}
+		// bv is fully matched; try to move one of its matches to
+		// another b value so v can take its place.
+		for _, u := range values {
+			if u == v || matched[sliceValuePair{u, bv}] == 0 {
+				continue
+			}
+			matched[sliceValuePair{u, bv}]--
+			u.bCount--
+			bv.aCount--
+			if findAugmentingMatch(u, values, bValues, matched, equal, visited) {
+				matched[sliceValuePair{v, bv}]++
+				v.bCount++
+				bv.aCount++
+				return true
+			}
+			matched[sliceValuePair{u, bv}]++
+			u.bCount++
+			bv.aCount++
+		}
+	}
+	return false
+}
+
 // compareSlicesUnordered compares slices a and b by value and value count,
 // ignoring order. Values that are equal by == are matched first by using
 // them as map keys, which is fast. But values can be equal without being ==
@@ -640,6 +691,21 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
 		}
 	}
 
+	// matched records how many occurrences of a value from a were matched
+	// to a value from b, so a match can be reassigned below. Equality
+	// results are cached because reassignment may ask about a pair again.
+	matched := map[sliceValuePair]int{}
+	checked := map[sliceValuePair]bool{}
+	equal := func(v, bv *sliceValue) bool {
+		pair := sliceValuePair{v, bv}
+		if eq, ok := checked[pair]; ok {
+			return eq
+		}
+		eq := c.isEqual(v.v, bv.v, level+1)
+		checked[pair] = eq
+		return eq
+	}
+
 	// Compare each non-scalar value v to each non-scalar value from b
 	for _, v := range values {
 		// Value already matched, or b has more of it
@@ -657,19 +723,32 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
 
 			// Deeply compare v and bv. If they're different types (and they
 			// can be, e.g. []any), isEqual returns quickly.
-			if c.isEqual(v.v, bv.v, level+1) {
+			if equal(v, bv) {
 				// v and bv are equal but have different entries, so v also
 				// occurs in b, and bv also occurs in a. Match as many as both
 				// have left; any more is a diff (or matches another entry).
 				aLeft := v.aCount - v.bCount
 				bLeft := bv.bCount - bv.aCount
 				n := min(aLeft, bLeft)
+				matched[sliceValuePair{v, bv}] += n
 				v.bCount += n
 				bv.aCount += n
 				if v.aCount == v.bCount {
 					break // all of v matched; break bValues, next v
 				}
 			}
+		}
+	}
+
+	// The greedy matching above can leave a value unmatched even though a
+	// complete pairing exists, when equality is not transitive (for
+	// example, an Equal method that allows a tolerance): v may take the
+	// only b value that a later value can match, while v could have
+	// matched another. Look for an augmenting path for each value still
+	// unmatched, reassigning earlier matches when that frees a pairing.
+	for _, v := range values {
+		for !v.scalar && v.aCount > v.bCount &&
+			findAugmentingMatch(v, values, bValues, matched, equal, map[*sliceValue]bool{}) {
 		}
 	}
 

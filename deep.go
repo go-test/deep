@@ -123,14 +123,6 @@ func hasFlag(flags []any, flag byte) bool {
 	})
 }
 
-func nilDiffValues(other interface{}) (string, interface{}) {
-	if typedNil, ok := typedNilString(reflect.ValueOf(other)); ok {
-		return "<nil>", typedNil
-	}
-	// Keep the existing diagnostic when the other value is non-nil.
-	return "<nil pointer>", other
-}
-
 // typedNilString preserves the dynamic type without calling Interface on an
 // unexported field. Non-nil values keep their existing diagnostics.
 func typedNilString(v reflect.Value) (string, bool) {
@@ -141,6 +133,8 @@ func typedNilString(v reflect.Value) (string, bool) {
 		}
 	}
 	return "", false
+}
+
 // qualifiedTypeName includes the import path even when a named type is
 // wrapped in an unnamed type such as []*T. Stop at named types, which can
 // refer back to themselves.

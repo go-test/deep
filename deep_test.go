@@ -2684,7 +2684,9 @@ func TestNilEmbeddedError(t *testing.T) {
 		{"not nil", embedsError{error: err}, embedsError{error: err}, nil},
 		{"nil embedded pointer", embedsErrorPointer{Name: "a"}, embedsErrorPointer{Name: "b"}, []string{"Name: a != b"}},
 		{"nil in embedded pointer", embedsErrorPointer{&embedsError{}, "a"}, embedsErrorPointer{&embedsError{}, "b"}, []string{"Name: a != b"}},
-		{"own Error method", ownErrorMethod{Code: 1}, ownErrorMethod{Code: 2}, []string{"code 1 != code 2"}},
+		// Error is not called when an embedded error is nil, even if the
+		// struct has its own Error method, so the fields are compared.
+		{"own Error method", ownErrorMethod{Code: 1}, ownErrorMethod{Code: 2}, []string{"Code: 1 != 2"}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

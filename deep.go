@@ -571,18 +571,12 @@ func isNilElem(v reflect.Value) bool {
 }
 
 // errorString returns v.Error() and true. If v is a struct (or pointer to one)
-// that gets its Error method from an embedded error that's nil, calling the
-// method panics, so it returns "<nil error>" and false instead.
+// with an embedded error that's nil, Error is not called at all (it may be
+// promoted from that nil error, and reflect cannot tell), so it returns
+// "<nil error>" and false instead.
 func errorString(v reflect.Value) (s string, ok bool) {
 	if hasNilEmbeddedError(v) {
-		// The struct can also have its own Error method which works when the
-		// embedded error is nil. reflect doesn't tell which method it is, so
-		// the only way to know is to call it.
-		defer func() {
-			if recover() != nil {
-				s, ok = "<nil error>", false
-			}
-		}()
+		return "<nil error>", false
 	}
 	return v.MethodByName("Error").Call(nil)[0].String(), true
 }

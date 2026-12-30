@@ -680,7 +680,11 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
 		if u.aCount == u.bCount {
 			continue
 		}
-		val := diffValue(elem(u.v))
+		v := elem(u.v)
+		var val any = v
+		if hasCycle(v, map[sliceOrMap]bool{}) {
+			val = fmt.Sprintf("<%s>", v.Type()) // fmt would recurse forever
+		}
 		c.push(fmt.Sprintf("(unordered) slice[]=%v: value count", val))
 		c.saveDiff(u.aCount, u.bCount)
 		c.pop()

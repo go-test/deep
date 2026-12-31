@@ -1731,6 +1731,43 @@ func Test_Slices_Unordered(t *testing.T) {
 		}
 	}
 
+	t.Run("max depth at slice", func(t *testing.T) {
+		type record struct{ Values []int }
+		a := record{[]int{1, 2}}
+		b := record{[]int{3, 4}}
+		limit := deep.WithMaxDepth(1)
+
+		check(t, deep.NewDiffer(limit).Equal(a, b))
+		check(t, equal(a, b, limit))
+		if diff := equal(a, record{[]int{1}}, limit); diff == nil {
+			t.Error("different slice lengths should still be reported")
+		}
+		if diff := equal(a, b, deep.WithMaxDepth(2)); diff == nil {
+			t.Error("different elements within the depth limit should be reported")
+		}
+		check(t, equal(a, record{[]int{2, 1}}, deep.WithMaxDepth(2)))
+	})
+
+	t.Run("max depth at interface element", func(t *testing.T) {
+		a, b := []any{1, "a"}, []any{2, "b"}
+		limit := deep.WithMaxDepth(1)
+		check(t, deep.NewDiffer(limit).Equal(a, b))
+		check(t, equal(a, b, limit))
+		if diff := equal(a, b, deep.WithMaxDepth(2)); diff == nil {
+			t.Error("different concrete values within the depth limit should be reported")
+		}
+	})
+
+	t.Run("interface comparisons at max depth", func(t *testing.T) {
+		limit := deep.WithMaxDepth(1)
+		check(t, equal([]error{errors.New("a"), errors.New("b")}, []error{errors.New("b"), errors.New("a")}, limit))
+		compare := deep.WithEqualFunc(func(a, b any) bool { return a == b })
+		check(t, equal([]any{1, 2}, []any{2, 1}, limit, compare))
+		if diff := equal([]any{1, 2}, []any{3, 4}, limit, compare); diff == nil {
+			t.Error("an interface comparison at the depth limit should still run")
+		}
+	})
+
 	t.Run("unhashable values", func(t *testing.T) {
 		a := []any{map[string]int{"x": 1}, map[string]int{"y": 2}}
 		b := []any{map[string]int{"x": 1}, map[string]int{"y": 2}}

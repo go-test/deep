@@ -486,7 +486,10 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 			return
 		}
 
-		if c.conf.ignoreSliceOrder {
+		// The unordered fast path counts scalars without recursing. When the
+		// depth limit hides the elements, use the ordered path for length
+		// differences and the usual recursion checks.
+		if c.conf.ignoreSliceOrder && c.canCompareSliceElements(aType.Elem(), level+1) {
 			c.compareSlicesUnordered(a, b, level)
 		} else {
 			// Compare slices by order
@@ -557,6 +560,18 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	}
 	// No default: the switch above handles every reflect.Kind that can
 	// reach it (Invalid, Pointer, and Interface return earlier).
+}
+
+func (c *cmp) canCompareSliceElements(elem reflect.Type, depth int) bool {
+	if c.conf.maxDepth == 0 || uint(depth) < c.conf.maxDepth {
+		return true
+	}
+	if uint(depth) > c.conf.maxDepth {
+		return false
+	}
+	// An interface needs another level for its concrete value, unless
+	// the interface itself is compared before dereferencing.
+	return elem.Kind() != reflect.Interface || elem.Implements(errorType) || c.conf.equalFuncs[elem] != nil
 }
 
 // equalMethod returns the Equal method of a, or the zero Value if a has none or

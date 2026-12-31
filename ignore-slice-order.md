@@ -44,7 +44,7 @@ Floats are not treated as scalars because `deep` compares them with configurable
 1. Join the slices and dedupe values that can be map keys
 2. Count values, using a map to find the ones already seen (similar to v1.2)
 3. Do a pairwise comparison of the remaining non-scalar values
-4. Report leftover unequal counts as diffs
+4. Report leftover `b` values with unequal counts as diffs
 
 A value can be a map key if it's comparable and not from an unexported field.
 Values that can't be map keys are not deduped: each occurrence is a separate entry in `values`.
@@ -65,7 +65,7 @@ values = {    //  n    aCnt bCnt bValues[n]
 ```
 
 After step 2, `bValues` is a new list of the non-scalar values that `b` has more of (`aCnt < bCnt`).
-Scalars are not in `bValues` because the map already compared them, so unequal counts will be caught in step 4.
+Scalars are not in `bValues` because the map already compared them, so unequal counts are reported as diffs right away.
 `C{}` is not in `bValues` because the map already matched it.
 `bValues` may or may not have an equal value in `a`; only a deep equality check in step 3 can tell.
 
@@ -124,7 +124,14 @@ The map already matched one `p` because the same pointer is in both slices, so `
 It matches one `r` (`n = min(1,2) = 1`), which leaves the other `r` for `q`.
 Without the subtractions, `n = min(2,2) = 2`: `p` takes both `r`, `q` is left with no match, and a diff is reported for equal slices.
 
-Finally, step 4 reports any unequal counts as diffs.
+Diffs are reported as soon as they're known, which is when the counts are unequal and can't change:
+- Scalars, after step 2
+- `a` values (`aCnt > bCnt`), in step 3 after being compared to all `bValues`
+- `bValues`, in step 4 because any `a` value might match, so all must be compared first
+
+So diffs are not in slice order: scalars are first, then other values that `a` has more of, then other values that `b` has more of.
+If max diffs is reached, everything stops immediately, which matters because pairwise comparison is slow.
+
 For the pathological case there are two: `X{}` (`1 != 0`) and `func3()` (`0 != 1`).
 `X{}` is only in `a`.
 Functions are all equal by default, so `func2()` in `a` matches the first function in `b`, and the diff is that `b` has one more function than `a`.

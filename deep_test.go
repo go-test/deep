@@ -317,7 +317,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != int(deep.MaxDiff) {
+	if len(diff) != deep.MaxDiff {
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
 
@@ -337,7 +337,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != int(deep.MaxDiff) {
+	if len(diff) != deep.MaxDiff {
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
 
@@ -360,7 +360,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != int(deep.MaxDiff) {
+	if len(diff) != deep.MaxDiff {
 		t.Log(diff)
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
@@ -383,7 +383,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != int(deep.MaxDiff) {
+	if len(diff) != deep.MaxDiff {
 		t.Log(diff)
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
@@ -819,10 +819,10 @@ func TestArray(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diff")
 	}
-	if len(diff) != int(deep.MaxDiff) {
+	if len(diff) != deep.MaxDiff {
 		t.Error("not enough diffs:", diff)
 	}
-	for i := 0; i < int(deep.MaxDiff); i++ {
+	for i := 0; i < deep.MaxDiff; i++ {
 		if diff[i] != fmt.Sprintf("array[%d]: 0 != %d", i+1, i+1) {
 			t.Error("wrong diff:", diff[i])
 		}

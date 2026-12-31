@@ -187,6 +187,7 @@ type Differ struct {
 	equalFuncs              map[reflect.Type]func(any, any) bool
 	floatPrecision          uint
 	ignoreSliceOrder        bool
+	skipUnorderedCounts     bool
 	logErrors               bool
 	maxDepth                uint
 	maxDiff                 uint

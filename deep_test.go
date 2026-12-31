@@ -2487,6 +2487,25 @@ func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
 	}
 }
 
+func TestNegativeMaxDiff(t *testing.T) {
+	original := deep.MaxDiff
+	defer func() { deep.MaxDiff = original }()
+	deep.MaxDiff = -1
+
+	// Only the unordered value-count loop historically used a signed limit.
+	if diff := deep.Equal([]int{1, 2}, []int{1, 3}); len(diff) != 1 {
+		t.Errorf("ordered slice: got %v, want one diff", diff)
+	}
+	type record struct {
+		Values []int
+		Label  string
+	}
+	a, b := record{[]int{1}, "a"}, record{[]int{2}, "b"}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) != 1 || diff[0] != "Label: a != b" {
+		t.Errorf("unordered slice followed by a field: got %v, want only the label diff", diff)
+	}
+}
+
 func TestNilPointersAreZeroWithInterfaceValues(t *testing.T) {
 	d := deep.NewDiffer(deep.WithNilPointersAreZero(true))
 	// JSON null and false are different values, even when nil pointers

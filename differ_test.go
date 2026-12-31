@@ -2,6 +2,7 @@ package deep_test
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,6 +83,81 @@ func TestDiffer_WithTimePrecision(t *testing.T) {
 	stored.At = stored.At.Add(time.Microsecond)
 	if diff := differ.Equal(&original, &stored); len(diff) != 1 {
 		t.Fatalf("timestamps in different microseconds should produce one difference: %v", diff)
+	}
+}
+
+func TestDiffer_WithEqualFunc(t *testing.T) {
+	type code string
+	type record struct {
+		Code code
+		Name string
+	}
+	fold := deep.WithEqualFunc(func(a, b code) bool {
+		return strings.EqualFold(string(a), string(b))
+	})
+	d := deep.NewDiffer(fold)
+	a := record{"ABC", "one"}
+	b := record{"abc", "one"}
+	if diff := d.Equal(&a, &b); diff != nil {
+		t.Fatalf("nested codes should match: %v", diff)
+	}
+	if diff := deep.NewDiffer().Equal(a, b); diff == nil {
+		t.Fatal("option affected a different Differ")
+	}
+	b.Name = "ONE"
+	if diff := d.Equal(a, b); len(diff) != 1 || diff[0] != "Name: one != ONE" {
+		t.Fatalf("comparison should be specific to code: %v", diff)
+	}
+	b.Code = "xyz"
+	d = deep.NewDiffer(fold, deep.WithEqualFunc(strings.EqualFold))
+	if diff := d.Equal(a, b); len(diff) != 1 || diff[0] != "Code: ABC != xyz" {
+		t.Fatalf("expected a single difference with its field path: %v", diff)
+	}
+}
+
+func TestDiffer_WithEqualFuncUnordered(t *testing.T) {
+	d := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), deep.WithEqualFunc(strings.EqualFold))
+	if diff := d.Equal([]any{"a", "B"}, []any{"b", "A"}); diff != nil {
+		t.Fatalf("custom comparison should apply to unordered values: %v", diff)
+	}
+}
+
+func TestDiffer_WithEqualFuncCycle(t *testing.T) {
+	// Values that contain themselves must be reported by type because fmt
+	// would recurse forever trying to print them
+	type list []any
+	a := list{1, nil}
+	a[1] = a
+	b := list{2, nil}
+	b[1] = b
+
+	d := deep.NewDiffer(deep.WithEqualFunc(func(a, b list) bool { return a[0] == b[0] }))
+	want := "<deep_test.list> != <deep_test.list>"
+	if diff := d.Equal(a, b); len(diff) != 1 || diff[0] != want {
+		t.Fatalf("got diff %q, want [%q]", diff, want)
+	}
+
+	b[0] = 1
+	if diff := d.Equal(a, b); diff != nil {
+		t.Fatalf("lists with the same first value should match: %q", diff)
+	}
+}
+
+func TestDiffer_WithEqualFuncPrecedence(t *testing.T) {
+	original := deep.NewDiffer(deep.WithEqualFunc(strings.EqualFold))
+	copied := original
+	deep.WithEqualFunc(func(a, b string) bool { return a == b })(&copied)
+	if original.Equal("A", "a") != nil || copied.Equal("A", "a") == nil {
+		t.Fatal("replacing a comparison on a copy affected the original")
+	}
+
+	d := deep.NewDiffer(deep.WithEqualFunc(func(a, b time.Time) bool {
+		t.Fatal("time.Time.Equal should take precedence")
+		return false
+	}))
+	now := time.Unix(10, 0)
+	if diff := d.Equal(now, now.UTC()); diff != nil {
+		t.Fatalf("equal timestamps should match: %v", diff)
 	}
 }
 

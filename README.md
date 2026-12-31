@@ -89,6 +89,18 @@ func TestSubtests(t *testing.T) {
 Use `deep.NewDiffer(deep.WithTimePrecision(time.Microsecond))` to compare timestamps stored
 at microsecond precision. The option truncates both `time.Time` values before comparing them.
 
+Use `WithEqualFunc` when a type needs its own comparison and you cannot add
+an `Equal` method to it. For example, this compares string values without
+regard to case, including inside structs and slices:
+
+```go
+d := deep.NewDiffer(deep.WithEqualFunc(strings.EqualFold))
+diff := d.Equal([]string{"A"}, []string{"a"}) // nil
+```
+
+Each option applies to one exact type on that `Differ`. Existing `Equal`
+methods still take precedence, and map keys still use Go's `==`.
+
 ## Classic Usage
 
 Before v1.2 this package exported only one function: `deep.Equal`.

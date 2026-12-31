@@ -10,12 +10,31 @@ package deep
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"time"
 )
 
 type Opt func(*Differ)
+
+// WithEqualFunc compares values of exactly T with equal, including nested
+// values. The function should define an equivalence relation. Existing Equal
+// methods and comparisons for errors take precedence. The last option for a
+// type wins. Unexported fields and nil pointers use their usual comparison.
+func WithEqualFunc[T any](equal func(a, b T) bool) Opt {
+	return func(d *Differ) {
+		if d.equalFuncs == nil {
+			d.equalFuncs = make(map[reflect.Type]func(any, any) bool)
+		} else {
+			// A copy of a Differ may still share this map.
+			d.equalFuncs = maps.Clone(d.equalFuncs)
+		}
+		d.equalFuncs[reflect.TypeFor[T]()] = func(a, b any) bool {
+			return equal(a.(T), b.(T))
+		}
+	}
+}
 
 // WithFloatPrecision is the number of decimal places to round float values
 // to when comparing.
@@ -34,6 +53,7 @@ func WithTimePrecision(precision time.Duration) Opt {
 }
 
 // WithMaxDiff specifies the maximum number of differences to return.
+// A zero limit stops at the first difference.
 func WithMaxDiff(m uint) Opt {
 	return func(d *Differ) {
 		d.maxDiff = m
@@ -164,6 +184,7 @@ const DiffPlaceholder = `{diff}`
 type Differ struct {
 	compareFunctions        bool
 	compareUnexportedFields bool
+	equalFuncs              map[reflect.Type]func(any, any) bool
 	floatPrecision          uint
 	ignoreSliceOrder        bool
 	logErrors               bool
@@ -278,6 +299,8 @@ func (d Differ) Equalf(a, b any, format string, args ...any) Diff {
 //
 // Some differences may not be found if an error occurs.
 func (d Differ) diff(a, b any) Diff {
+	// Keep comparing equal elements until we find a difference, even with a zero limit.
+	d.maxDiff = max(d.maxDiff, 1)
 	aVal := reflect.ValueOf(a)
 	bVal := reflect.ValueOf(b)
 	c := &cmp{

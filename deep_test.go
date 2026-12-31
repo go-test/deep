@@ -206,6 +206,26 @@ func TestTypeMismatch(t *testing.T) {
 	}
 }
 
+func TestWrappedTypeMismatch(t *testing.T) {
+	const v1Name = "github.com/go-test/deep/test/v1.Error"
+	const v2Name = "github.com/go-test/deep/test/v2.Error"
+	for _, tc := range []struct {
+		a, b any
+		want string
+	}{
+		{(*v1.Error)(nil), (*v2.Error)(nil), "*" + v1Name + " != *" + v2Name},
+		{[]v1.Error{}, []v2.Error{}, "[]" + v1Name + " != []" + v2Name},
+		{[2]*v1.Error{}, [2]*v2.Error{}, "[2]*" + v1Name + " != [2]*" + v2Name},
+		{map[string]v1.Error{}, map[string]v2.Error{}, "map[string]" + v1Name + " != map[string]" + v2Name},
+		{map[v1.Error]int{}, map[v2.Error]int{}, "map[" + v1Name + "]int != map[" + v2Name + "]int"},
+		{[]v1.Error{}, []int{}, "[]deeptest.Error != []int"},
+	} {
+		if got := deep.Equal(tc.a, tc.b); !reflect.DeepEqual(got, []string{tc.want}) {
+			t.Errorf("Equal(%T, %T) = %q, want %q", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
 func TestKindMismatch(t *testing.T) {
 	deep.LogErrors = true
 
@@ -383,18 +403,46 @@ func TestChannelIdentity(t *testing.T) {
 	}
 }
 
-func TestNotHandled(t *testing.T) {
-	// UnsafePointer is pretty much the only kind not handled now
-	v := []int{1}
-	a := unsafe.Pointer(&v)
-	b := unsafe.Pointer(&v)
-	// UnsafePointer added in Go 1.88. Use these lines once this pkg
-	// no longer supports Go 1.17.
-	// a := reflect.ValueOf(v).UnsafePointer()
-	// b := reflect.ValueOf(v).UnsafePointer()
-	diff := deep.Equal(a, b)
-	if len(diff) > 0 {
-		t.Error("got diffs:", diff)
+func TestUnsafePointer(t *testing.T) {
+	// Unsafe pointers compare by identity, like channels and
+	// reflect.DeepEqual: only the same address (or both nil) is equal.
+	x, y := 1, 2
+	px, py := unsafe.Pointer(&x), unsafe.Pointer(&y)
+	for _, tc := range []struct {
+		name     string
+		a, b     unsafe.Pointer
+		wantDiff int
+	}{
+		{name: "both nil"},
+		{name: "same pointer", a: px, b: px},
+		{name: "distinct pointers", a: px, b: py, wantDiff: 1},
+		{name: "nil and non-nil", b: px, wantDiff: 1},
+		{name: "non-nil and nil", a: px, wantDiff: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if diff := deep.Equal(tc.a, tc.b); len(diff) != tc.wantDiff {
+				t.Errorf("got %d differences %v, want %d", len(diff), diff, tc.wantDiff)
+			}
+			type record struct{ Ptr unsafe.Pointer }
+			if diff := deep.Equal(record{tc.a}, record{tc.b}); len(diff) != tc.wantDiff {
+				t.Errorf("struct field: got %d differences %v, want %d", len(diff), diff, tc.wantDiff)
+			}
+		})
+	}
+
+	// A named unsafe pointer type and an unexported field compare the same way.
+	type ptr unsafe.Pointer
+	if diff := deep.Equal(ptr(px), ptr(py)); len(diff) != 1 {
+		t.Errorf("named type: got %d differences %v, want 1", len(diff), diff)
+	}
+	type hidden struct{ ptr unsafe.Pointer }
+	deep.CompareUnexportedFields = true
+	defer func() { deep.CompareUnexportedFields = false }()
+	if diff := deep.Equal(hidden{px}, hidden{py}); len(diff) != 1 {
+		t.Errorf("unexported field: got %d differences %v, want 1", len(diff), diff)
+	}
+	if diff := deep.Equal(hidden{px}, hidden{px}); len(diff) != 0 {
+		t.Errorf("unexported field same pointer: got %d differences %v, want 0", len(diff), diff)
 	}
 }
 
@@ -2360,5 +2408,25 @@ func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
 	diff = deep.Equal(tWithError{Err: nilErr}, tWithError{Err: &nilUnsafeError{msg: "it broke"}})
 	if len(diff) != 1 {
 		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
+	}
+}
+
+func TestNilPointersAreZeroWithInterfaceValues(t *testing.T) {
+	d := deep.NewDiffer(deep.WithNilPointersAreZero(true))
+	// JSON null and false are different values, even when nil pointers
+	// are treated as zero.
+	null := map[string]any{"enabled": nil}
+	disabled := map[string]any{"enabled": false}
+	if d.Equal(null, disabled) == nil {
+		t.Error("nil interface compared equal to false")
+	}
+	if d.Equal(disabled, null) == nil {
+		t.Error("false compared equal to a nil interface")
+	}
+
+	// A typed nil pointer inside an interface still gets the option.
+	typedNil := map[string]any{"enabled": (*bool)(nil)}
+	if diff := d.Equal(null, typedNil); diff != nil {
+		t.Errorf("unexpected difference for nil pointer: %v", diff)
 	}
 }

@@ -57,7 +57,9 @@ var (
 	// ErrTypeMismatch is logged when Equal passed two different types of values.
 	ErrTypeMismatch = errors.New("variables are different reflect.Type")
 
-	// ErrNotHandled is logged when a primitive Go kind is not handled.
+	// ErrNotHandled was logged when a primitive Go kind was not handled.
+	// Every reflect.Kind is handled now, so it is retained only for API
+	// compatibility.
 	ErrNotHandled = errors.New("cannot compare the reflect.Kind")
 )
 
@@ -121,6 +123,39 @@ func hasFlag(flags []any, flag byte) bool {
 	})
 }
 
+// qualifiedTypeName includes the import path even when a named type is
+// wrapped in an unnamed type such as []*T. Stop at named types, which can
+// refer back to themselves.
+func qualifiedTypeName(t reflect.Type) string {
+	if t.PkgPath() != "" {
+		return t.PkgPath() + "." + t.Name()
+	}
+	switch t.Kind() {
+	case reflect.Pointer:
+		return "*" + qualifiedTypeName(t.Elem())
+	case reflect.Slice:
+		return "[]" + qualifiedTypeName(t.Elem())
+	case reflect.Array:
+		return fmt.Sprintf("[%d]%s", t.Len(), qualifiedTypeName(t.Elem()))
+	case reflect.Map:
+		return "map[" + qualifiedTypeName(t.Key()) + "]" + qualifiedTypeName(t.Elem())
+	default:
+		return t.String()
+	}
+}
+
+func (c *cmp) equalFloat(a, b float64) bool {
+	if a == b {
+		return true
+	}
+
+	// Round to FloatPrecision decimal places, as for issue 30. Formatting
+	// keeps the sign even when both values round to zero (e.g. -0.00 and 0.00).
+	x := fmt.Sprintf(c.floatFormat, a)
+	y := fmt.Sprintf(c.floatFormat, b)
+	return x == y || (strings.Trim(x, "-0.") == "" && strings.Trim(y, "-0.") == "")
+}
+
 func (c *cmp) equals(a, b reflect.Value, level int) {
 	if c.conf.maxDepth > 0 && uint(level) > c.conf.maxDepth {
 		c.logError(ErrMaxRecursion)
@@ -141,17 +176,12 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	aType := a.Type()
 	bType := b.Type()
 	if aType != bType {
-		// Built-in types don't have a name, so don't report [3]int != [2]int as " != "
-		if aType.Name() == "" || aType.Name() != bType.Name() {
-			c.saveDiff(aType, bType)
+		// Distinct types can print identically (#39). Pointers and containers
+		// have no name of their own, so also check the displayed type.
+		if aType.String() == bType.String() || (aType.Name() != "" && aType.Name() == bType.Name()) {
+			c.saveDiff(qualifiedTypeName(aType), qualifiedTypeName(bType))
 		} else {
-			// Type names can be the same, e.g. pkg/v1.Error and pkg/v2.Error
-			// are both exported as pkg, so unless we include the full pkg path
-			// the diff will be "pkg.Error != pkg.Error"
-			// https://github.com/go-test/deep/issues/39
-			aFullType := aType.PkgPath() + "." + aType.Name()
-			bFullType := bType.PkgPath() + "." + bType.Name()
-			c.saveDiff(aFullType, bFullType)
+			c.saveDiff(aType, bType)
 		}
 		c.logError(ErrTypeMismatch)
 		return
@@ -237,6 +267,14 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		}
 	}
 
+	if equal := c.conf.equalFuncs[aType]; equal != nil &&
+		a.CanInterface() && b.CanInterface() && !isNilElem(a) && !isNilElem(b) {
+		if !equal(a.Interface(), b.Interface()) {
+			c.saveDiff(diffValue(a), diffValue(b))
+		}
+		return
+	}
+
 	// Dereference pointers and interface{}
 	if aElem || bElem {
 		if aElem {
@@ -245,10 +283,13 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		if bElem {
 			b = b.Elem()
 		}
-		if aElem && c.conf.nilPointersAreZero && !a.IsValid() && b.IsValid() {
+		// A nil interface has no concrete type. Only substitute a zero
+		// when comparing pointers, including pointers held in interfaces.
+		comparePointers := aKind == reflect.Pointer || a.Kind() == reflect.Pointer || b.Kind() == reflect.Pointer
+		if c.conf.nilPointersAreZero && comparePointers && !a.IsValid() && b.IsValid() {
 			a = reflect.Zero(b.Type())
 		}
-		if bElem && c.conf.nilPointersAreZero && !b.IsValid() && a.IsValid() {
+		if c.conf.nilPointersAreZero && comparePointers && !b.IsValid() && a.IsValid() {
 			b = reflect.Zero(a.Type())
 		}
 		c.equals(a, b, level+1)
@@ -435,33 +476,12 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 	/////////////////////////////////////////////////////////////////////
 
 	case reflect.Float32, reflect.Float64:
-		// Equal numeric values include positive and negative zero, whose
-		// formatted strings differ.
-		if a.Float() == b.Float() {
-			return
-		}
-		// Round floats to FloatPrecision decimal places to compare with
-		// user-defined precision. As is commonly know, floats have "imprecision"
-		// such that 0.1 becomes 0.100000001490116119384765625. This cannot
-		// be avoided; it can only be handled. Issue 30 suggested that floats
-		// be compared using an epsilon: equal = |a-b| < epsilon.
-		// In many cases the result is the same, but I think epsilon is a little
-		// less clear for users to reason about. See issue 30 for details.
-		aval := fmt.Sprintf(c.floatFormat, a.Float())
-		bval := fmt.Sprintf(c.floatFormat, b.Float())
-		if aval != bval {
+		if !c.equalFloat(a.Float(), b.Float()) {
 			c.saveDiff(a.Float(), b.Float())
 		}
 	case reflect.Complex64, reflect.Complex128:
-		// Compare real and imaginary parts like floats.
 		aval, bval := a.Complex(), b.Complex()
-		if aval == bval {
-			return
-		}
-		if (real(aval) != real(bval) &&
-			fmt.Sprintf(c.floatFormat, real(aval)) != fmt.Sprintf(c.floatFormat, real(bval))) ||
-			(imag(aval) != imag(bval) &&
-				fmt.Sprintf(c.floatFormat, imag(aval)) != fmt.Sprintf(c.floatFormat, imag(bval))) {
+		if !c.equalFloat(real(aval), real(bval)) || !c.equalFloat(imag(aval), imag(bval)) {
 			c.saveDiff(aval, bval)
 		}
 	case reflect.Bool:
@@ -480,7 +500,9 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 		if a.String() != b.String() {
 			c.saveDiff(a.String(), b.String())
 		}
-	case reflect.Chan:
+	case reflect.Chan, reflect.UnsafePointer:
+		// Channels and unsafe pointers compare by identity, as in
+		// reflect.DeepEqual; there is no pointee to recurse into.
 		if a.Pointer() != b.Pointer() {
 			c.saveDiff(a, b)
 		}
@@ -497,9 +519,9 @@ func (c *cmp) equals(a, b reflect.Value, level int) {
 				c.saveDiff(aVal, bVal)
 			}
 		}
-	default:
-		c.logError(ErrNotHandled)
 	}
+	// No default: the switch above handles every reflect.Kind that can
+	// reach it (Invalid, Pointer, and Interface return earlier).
 }
 
 // equalMethod returns the Equal method of a, or the zero Value if a has none or
@@ -611,9 +633,13 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level int) {
 				return u
 			}
 			// First time seeing v; save it to map and to values (below)
+			// A custom comparison on the element or its concrete value
+			// can match values that differ under ==.
+			value := elem(v)
 			u = &sliceValue{
-				v:      v,
-				scalar: isScalar(elem(v)),
+				v: v,
+				scalar: isScalar(value) && c.conf.equalFuncs[v.Type()] == nil &&
+					c.conf.equalFuncs[value.Type()] == nil,
 			}
 			seen[v.Interface()] = u
 		} else {
@@ -727,6 +753,14 @@ func isScalar(v reflect.Value) bool {
 		return v.NumMethod() == 0
 	}
 	return false
+}
+
+// diffValue avoids infinite recursion when fmt prints a self-referential value.
+func diffValue(v reflect.Value) any {
+	if hasCycle(v, map[sliceOrMap]bool{}) {
+		return fmt.Sprintf("<%s>", v.Type())
+	}
+	return v
 }
 
 // sliceOrMap identifies a slice or map on the current path in hasCycle.

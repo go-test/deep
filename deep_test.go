@@ -2506,3 +2506,31 @@ func TestNilPointersAreZeroWithInterfaceValues(t *testing.T) {
 		t.Errorf("unexpected difference for nil pointer: %v", diff)
 	}
 }
+
+// approx is equal to values within 1, which is not transitive: 1 is equal
+// to both 0 and 2, but 0 is not equal to 2.
+type approx struct {
+	V  int
+	ID int // distinguishes values that == would otherwise match exactly
+}
+
+func (a approx) Equal(b approx) bool {
+	d := a.V - b.V
+	return d >= -1 && d <= 1
+}
+
+func TestIgnoreSliceOrderNonTransitiveEqual(t *testing.T) {
+	// A perfect pairing exists (1 with 2, 0 with 0), but matching 1 with
+	// the first equal value in b (0) leaves 0 with nothing to match.
+	a := []approx{{V: 1, ID: 1}, {V: 0, ID: 2}}
+	b := []approx{{V: 0, ID: 3}, {V: 2, ID: 4}}
+	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); diff != nil {
+		t.Error("should be equal:", diff)
+	}
+	// No pairing exists here: neither value in a is within 1 of 3.
+	c := []approx{{V: 0, ID: 1}, {V: 1, ID: 2}}
+	d := []approx{{V: 0, ID: 3}, {V: 3, ID: 4}}
+	if diff := deep.Equal(c, d, deep.FLAG_IGNORE_SLICE_ORDER); diff == nil {
+		t.Error("should not be equal")
+	}
+}

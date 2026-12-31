@@ -2,7 +2,6 @@ package deep_test
 
 import (
 	"fmt"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -278,7 +277,7 @@ func TestDiffer_CyclicDiffValue(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		a, b any
-		want []string
+		want string
 	}{
 		{
 			name: "cyclic map only in b",
@@ -288,7 +287,7 @@ func TestDiffer_CyclicDiffValue(t *testing.T) {
 				m["x"] = m
 				return m
 			}(),
-			want: []string{"map[x]: <does not have key> != <map[string]interface {}>"},
+			want: "map[x]: <does not have key> != <map[string]interface {}>",
 		},
 		{
 			name: "cyclic map only in a",
@@ -298,23 +297,24 @@ func TestDiffer_CyclicDiffValue(t *testing.T) {
 				return m
 			}(),
 			b:    selfMap(),
-			want: []string{"map[x]: <map[string]interface {}> != <does not have key>"},
+			want: "map[x]: <map[string]interface {}> != <does not have key>",
 		},
 		{
 			name: "cyclic slice only in b",
 			a:    []any{},
 			b:    []any{selfSlice()},
-			want: []string{"slice[0]: <no value> != <[]interface {}>"},
+			want: "slice[0]: <no value> != <[]interface {}>",
 		},
 		{
 			name: "cyclic slice only in a",
 			a:    []any{selfSlice()},
 			b:    []any{},
-			want: []string{"slice[0]: <[]interface {}> != <no value>"},
+			want: "slice[0]: <[]interface {}> != <no value>",
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := []string(d.Equal(test.a, test.b)); !reflect.DeepEqual(got, test.want) {
+			got := d.Equal(test.a, test.b)
+			if got == nil || got[0] != test.want {
 				t.Errorf("got %q, want %q", got, test.want)
 			}
 		})

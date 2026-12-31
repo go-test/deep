@@ -101,23 +101,19 @@ var errorType = reflect.TypeFor[error]() // https://blog.carlana.net/post/2024/g
 // by Differ. It's functionally equivalent to a Differ with default values (no
 // options).
 func Equal(a, b any, flags ...any) []string {
-	limit := MaxDiff
-	d := NewDiffer(
+	// error ignored to preserve API
+	return NewDiffer(
 		WithCompareFunctions(CompareFunctions),
 		WithCompareUnexportedFields(CompareUnexportedFields),
 		WithFloatPrecision(uint(FloatPrecision)),
 		WithIgnoreSliceOrder(hasFlag(flags, FLAG_IGNORE_SLICE_ORDER)),
 		WithLogErrors(LogErrors),
 		WithMaxDepth(uint(MaxDepth)),
-		WithMaxDiff(uint(limit)),
+		WithMaxDiff(uint(MaxDiff)),
 		WithNilMapsAreEmpty(NilMapsAreEmpty),
 		WithNilPointersAreZero(NilPointersAreZero),
 		WithNilSlicesAreEmpty(NilSlicesAreEmpty),
-	)
-	// Only the unordered count loop used the signed package limit.
-	// A negative limit skipped those counts but not later struct fields.
-	d.skipUnorderedCounts = limit < 0
-	return d.diff(a, b)
+	).diff(a, b)
 }
 
 func hasFlag(flags []any, flag byte) bool {

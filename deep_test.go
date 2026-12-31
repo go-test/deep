@@ -218,6 +218,13 @@ func TestWrappedTypeMismatch(t *testing.T) {
 		{[2]*v1.Error{}, [2]*v2.Error{}, "[2]*" + v1Name + " != [2]*" + v2Name},
 		{map[string]v1.Error{}, map[string]v2.Error{}, "map[string]" + v1Name + " != map[string]" + v2Name},
 		{map[v1.Error]int{}, map[v2.Error]int{}, "map[" + v1Name + "]int != map[" + v2Name + "]int"},
+		{(chan v1.Error)(nil), (chan v2.Error)(nil), "chan " + v1Name + " != chan " + v2Name},
+		{(<-chan v1.Error)(nil), (<-chan v2.Error)(nil), "<-chan " + v1Name + " != <-chan " + v2Name},
+		{(chan<- v1.Error)(nil), (chan<- v2.Error)(nil), "chan<- " + v1Name + " != chan<- " + v2Name},
+		{
+			(chan (<-chan v1.Error))(nil), (chan (<-chan v2.Error))(nil),
+			"chan (<-chan " + v1Name + ") != chan (<-chan " + v2Name + ")",
+		},
 		{[]v1.Error{}, []int{}, "[]deeptest.Error != []int"},
 	} {
 		if got := deep.Equal(tc.a, tc.b); !reflect.DeepEqual(got, []string{tc.want}) {

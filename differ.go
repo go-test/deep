@@ -10,12 +10,31 @@ package deep
 
 import (
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 	"time"
 )
 
 type Opt func(*Differ)
+
+// WithEqualFunc compares values of exactly T with equal, including nested
+// values. The function should define an equivalence relation. Existing Equal
+// methods and comparisons for errors take precedence. The last option for a
+// type wins. Unexported fields and nil pointers use their usual comparison.
+func WithEqualFunc[T any](equal func(a, b T) bool) Opt {
+	return func(d *Differ) {
+		if d.equalFuncs == nil {
+			d.equalFuncs = make(map[reflect.Type]func(any, any) bool)
+		} else {
+			// A copy of a Differ may still share this map.
+			d.equalFuncs = maps.Clone(d.equalFuncs)
+		}
+		d.equalFuncs[reflect.TypeFor[T]()] = func(a, b any) bool {
+			return equal(a.(T), b.(T))
+		}
+	}
+}
 
 // WithFloatPrecision is the number of decimal places to round float values
 // to when comparing.
@@ -34,6 +53,7 @@ func WithTimePrecision(precision time.Duration) Opt {
 }
 
 // WithMaxDiff specifies the maximum number of differences to return.
+// A zero limit stops at the first difference.
 func WithMaxDiff(m uint) Opt {
 	return func(d *Differ) {
 		d.maxDiff = m
@@ -97,10 +117,10 @@ func WithNilPointersAreZero(b bool) Opt {
 }
 
 // WithIgnoreSliceOrder causes Equal to ignore slice order so that
-// []int{1, 2} and []int{2, 1} are equal. Only slices of primitive scalars
-// like numbers and strings are supported. Slices of complex types,
-// like []T where T is a struct, are undefined because Equal does not
-// recurse into the slice value when this flag is enabled.
+// []int{1, 2} and []int{2, 1} are equal. Values of any type are supported and
+// compared the same as when order is not ignored. But values that are not
+// simple scalars, like structs and pointers, can be slow to compare in large
+// slices because each value might be compared to every other value.
 func WithIgnoreSliceOrder(b bool) Opt {
 	return func(d *Differ) {
 		d.ignoreSliceOrder = b
@@ -164,6 +184,7 @@ const DiffPlaceholder = `{diff}`
 type Differ struct {
 	compareFunctions        bool
 	compareUnexportedFields bool
+	equalFuncs              map[reflect.Type]func(any, any) bool
 	floatPrecision          uint
 	ignoreSliceOrder        bool
 	skipUnorderedCounts     bool
@@ -198,6 +219,9 @@ func NewDiffer(opts ...Opt) Differ {
 //	        T: t,
 //	    }),
 //	)
+//
+// In a subtest, call Testing with the t passed to the t.Run callback.
+// A Differ created with the parent t reports failures on the parent.
 func Testing(t T) Differ {
 	return NewDiffer(WithInlineTesting(InlineTesting{T: t}))
 }
@@ -276,6 +300,8 @@ func (d Differ) Equalf(a, b any, format string, args ...any) Diff {
 //
 // Some differences may not be found if an error occurs.
 func (d Differ) diff(a, b any) Diff {
+	// Keep comparing equal elements until we find a difference, even with a zero limit.
+	d.maxDiff = max(d.maxDiff, 1)
 	aVal := reflect.ValueOf(a)
 	bVal := reflect.ValueOf(b)
 	c := &cmp{
@@ -307,6 +333,18 @@ func (d Differ) diff(a, b any) Diff {
 		return c.diff // diffs
 	}
 	return nil // no diffs
+}
+
+func nilDiffValues(other any) (string, any) {
+	v := reflect.ValueOf(other)
+	switch v.Kind() {
+	case reflect.Chan, reflect.Func, reflect.Map, reflect.Ptr, reflect.Slice, reflect.UnsafePointer:
+		if v.IsZero() {
+			return "<nil>", fmt.Sprintf("(%T)(nil)", other)
+		}
+	}
+	// Keep the existing diagnostic when the other value is non-nil.
+	return "<nil pointer>", other
 }
 
 // T is the subset of standard library testing.T that WithInlineTesting needs.

@@ -74,8 +74,32 @@ func TestFoo(t *testing.T) {
 When `d.Equal` finds a diff, inline testing reports it at that line using `t.Errorf`.
 To add context to the failure message, use `d.Equalf(a, b, "test case %d failed: {diff}", i)`.
 
+For subtests, call `deep.Testing` **inside** the `t.Run` callback. A `Differ`
+keeps the `t` you pass it. If you use the parent’s `t`, a mismatch fails
+the parent while the subtest can still report `PASS`.
+
+```go
+func TestSubtests(t *testing.T) {
+    t.Run("trim", func(t *testing.T) {
+        deep.Testing(t).Equal(strings.TrimSpace(" foo "), "foo")
+    })
+}
+```
+
 Use `deep.NewDiffer(deep.WithTimePrecision(time.Microsecond))` to compare timestamps stored
 at microsecond precision. The option truncates both `time.Time` values before comparing them.
+
+Use `WithEqualFunc` when a type needs its own comparison and you cannot add
+an `Equal` method to it. For example, this compares string values without
+regard to case, including inside structs and slices:
+
+```go
+d := deep.NewDiffer(deep.WithEqualFunc(strings.EqualFold))
+diff := d.Equal([]string{"A"}, []string{"a"}) // nil
+```
+
+Each option applies to one exact type on that `Differ`. Existing `Equal`
+methods still take precedence, and map keys still use Go's `==`.
 
 ## Classic Usage
 

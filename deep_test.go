@@ -317,7 +317,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != deep.MaxDiff {
+	if len(diff) != int(deep.MaxDiff) {
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
 
@@ -337,7 +337,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != deep.MaxDiff {
+	if len(diff) != int(deep.MaxDiff) {
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
 
@@ -360,7 +360,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != deep.MaxDiff {
+	if len(diff) != int(deep.MaxDiff) {
 		t.Log(diff)
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
@@ -383,7 +383,7 @@ func TestMaxDiff(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diffs")
 	}
-	if len(diff) != deep.MaxDiff {
+	if len(diff) != int(deep.MaxDiff) {
 		t.Log(diff)
 		t.Errorf("got %d diffs, expected %d", len(diff), deep.MaxDiff)
 	}
@@ -819,10 +819,10 @@ func TestArray(t *testing.T) {
 	if diff == nil {
 		t.Fatal("no diff")
 	}
-	if len(diff) != deep.MaxDiff {
+	if len(diff) != int(deep.MaxDiff) {
 		t.Error("not enough diffs:", diff)
 	}
-	for i := 0; i < deep.MaxDiff; i++ {
+	for i := 0; i < int(deep.MaxDiff); i++ {
 		if diff[i] != fmt.Sprintf("array[%d]: 0 != %d", i+1, i+1) {
 			t.Error("wrong diff:", diff[i])
 		}
@@ -1768,8 +1768,8 @@ func Test_Slices_Unordered(t *testing.T) {
 		b[0] = b
 		check(t, equal(a, b))
 		check(t, equal(a, []any{1}),
-			"(unordered) slice[]=<[]interface {}>: value count: 1 != 0",
-			"(unordered) slice[]=1: value count: 0 != 1")
+			"(unordered) slice[]=1: value count: 0 != 1", // scalars first
+			"(unordered) slice[]=<[]interface {}>: value count: 1 != 0")
 
 		var nilInner []any
 		check(t, equal([]any{nilInner}, []any{b}),
@@ -1826,8 +1826,8 @@ func Test_Slices_Unordered(t *testing.T) {
 		for i := range x {
 			x[i], y[i] = i, i+100
 		}
-		for _, max := range []uint{2, 15} {
-			if diff := equal(x, y, deep.WithMaxDiff(max)); uint(len(diff)) != max {
+		for _, max := range []int{2, 15} {
+			if diff := equal(x, y, deep.WithMaxDiff(uint(max))); len(diff) != max {
 				t.Errorf("got %d diffs, want %d: %v", len(diff), max, diff)
 			}
 		}
@@ -1991,8 +1991,10 @@ func (equalReturnsTwo) Equal(equalReturnsTwo) (bool, error) {
 	panic("Equal with multiple results must not be called")
 }
 
-type equalReturnsNamedBool string
-type equalityBool bool
+type (
+	equalReturnsNamedBool string
+	equalityBool          bool
+)
 
 func (s equalReturnsNamedBool) Equal(other equalReturnsNamedBool) equalityBool {
 	return equalityBool(len(s) == len(other))
@@ -2129,6 +2131,81 @@ func TestContainerCycles(t *testing.T) {
 
 	if messages.Len() != 0 {
 		t.Errorf("unexpected comparison log: %s", &messages)
+	}
+}
+
+func TestDiffPaths(t *testing.T) {
+	// The path must be correct for diffs after a pointer or interface is
+	// dereferenced, and after a missing map key or slice value
+	type inner struct{ A, B int }
+	type outer struct {
+		P *inner
+		Z int
+	}
+	for _, test := range []struct {
+		name string
+		a, b any
+		want []string
+	}{
+		{
+			"interface",
+			[]any{[]any{1, 2}},
+			[]any{[]any{3, 4}},
+			[]string{"slice[0].slice[0]: 1 != 3", "slice[0].slice[1]: 2 != 4"},
+		},
+		{
+			"pointer",
+			[]outer{{&inner{1, 2}, 3}},
+			[]outer{{&inner{4, 5}, 6}},
+			[]string{"slice[0].P.A: 1 != 4", "slice[0].P.B: 2 != 5", "slice[0].Z: 3 != 6"},
+		},
+		{
+			"b missing slice values",
+			[]int{1, 2, 3},
+			[]int{1},
+			[]string{"slice[1]: 2 != <no value>", "slice[2]: 3 != <no value>"},
+		},
+		{
+			"a missing slice values",
+			[]int{1},
+			[]int{1, 2, 3},
+			[]string{"slice[1]: <no value> != 2", "slice[2]: <no value> != 3"},
+		},
+		{
+			"missing map key",
+			[]map[string]int{{"a": 1}, {"z": 1}},
+			[]map[string]int{{}, {"z": 2}},
+			[]string{"slice[0].map[a]: 1 != <does not have key>", "slice[1].map[z]: 1 != 2"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := []string(deep.NewDiffer().Equal(test.a, test.b)); !reflect.DeepEqual(got, test.want) {
+				t.Errorf("got %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+func TestErrorsDoNotStopComparison(t *testing.T) {
+	// A type mismatch or reaching max depth skips only that value; the values
+	// after it must still be compared
+	type mismatch struct {
+		X any
+		Y int
+	}
+	got := []string(deep.NewDiffer().Equal(mismatch{1, 1}, mismatch{"a", 2}))
+	if want := []string{"X: int != string", "Y: 1 != 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("type mismatch: got %q, want %q", got, want)
+	}
+
+	type nested struct {
+		X [][]int
+		Y int
+	}
+	d := deep.NewDiffer(deep.WithMaxDepth(2))
+	got = d.Equal(nested{[][]int{{1}}, 1}, nested{[][]int{{1}}, 2})
+	if want := []string{"Y: 1 != 2"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("max depth: got %q, want %q", got, want)
 	}
 }
 
@@ -2484,25 +2561,6 @@ func TestErrorInterfaceFieldHoldingTypedNil(t *testing.T) {
 	diff = deep.Equal(tWithError{Err: nilErr}, tWithError{Err: &nilUnsafeError{msg: "it broke"}})
 	if len(diff) != 1 {
 		t.Errorf("expected 1 diff, got %d: %s", len(diff), diff)
-	}
-}
-
-func TestNegativeMaxDiff(t *testing.T) {
-	original := deep.MaxDiff
-	defer func() { deep.MaxDiff = original }()
-	deep.MaxDiff = -1
-
-	// Only the unordered value-count loop historically used a signed limit.
-	if diff := deep.Equal([]int{1, 2}, []int{1, 3}); len(diff) != 1 {
-		t.Errorf("ordered slice: got %v, want one diff", diff)
-	}
-	type record struct {
-		Values []int
-		Label  string
-	}
-	a, b := record{[]int{1}, "a"}, record{[]int{2}, "b"}
-	if diff := deep.Equal(a, b, deep.FLAG_IGNORE_SLICE_ORDER); len(diff) != 1 || diff[0] != "Label: a != b" {
-		t.Errorf("unordered slice followed by a field: got %v, want only the label diff", diff)
 	}
 }
 

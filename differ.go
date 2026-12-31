@@ -1,161 +1,11 @@
-// Package deep provides function deep.Equal which is like reflect.DeepEqual
-// but returns a descriptive set of differences. This surfaces differences in
-// deeply nested data structures. It also has options for pragmatic equality,
-// such as treating empty and nil slices as equal. And it works with testing.T
-// to test and report diffs in a single line.
-//
-// As of v1.2, Differ is canonical usage rather than package function Equal.
-// See the Differ type docs for usage.
 package deep
 
 import (
 	"fmt"
-	"maps"
 	"reflect"
 	"strings"
 	"time"
 )
-
-type Opt func(*Differ)
-
-// WithEqualFunc compares values of exactly T with equal, including nested
-// values. The function should define an equivalence relation. Existing Equal
-// methods and comparisons for errors take precedence. The last option for a
-// type wins. Unexported fields and nil pointers use their usual comparison.
-func WithEqualFunc[T any](equal func(a, b T) bool) Opt {
-	return func(d *Differ) {
-		if d.equalFuncs == nil {
-			d.equalFuncs = make(map[reflect.Type]func(any, any) bool)
-		} else {
-			// A copy of a Differ may still share this map.
-			d.equalFuncs = maps.Clone(d.equalFuncs)
-		}
-		d.equalFuncs[reflect.TypeFor[T]()] = func(a, b any) bool {
-			return equal(a.(T), b.(T))
-		}
-	}
-}
-
-// WithFloatPrecision is the number of decimal places to round float values
-// to when comparing.
-func WithFloatPrecision(p uint) Opt {
-	return func(d *Differ) {
-		d.floatPrecision = p
-	}
-}
-
-// WithTimePrecision truncates time.Time values to precision before comparing them.
-// A nonpositive precision preserves exact comparison.
-func WithTimePrecision(precision time.Duration) Opt {
-	return func(d *Differ) {
-		d.timePrecision = precision
-	}
-}
-
-// WithMaxDiff specifies the maximum number of differences to return.
-// A zero limit stops at the first difference.
-func WithMaxDiff(m uint) Opt {
-	return func(d *Differ) {
-		d.maxDiff = m
-	}
-}
-
-// WithMaxDepth specifies the maximum levels of a struct to recurse into,
-// if greater than zero. If zero, there is no limit.
-func WithMaxDepth(m uint) Opt {
-	return func(d *Differ) {
-		d.maxDepth = m
-	}
-}
-
-// WithLogErrors causes errors to be logged to STDERR when true.
-func WithLogErrors(b bool) Opt {
-	return func(d *Differ) {
-		d.logErrors = b
-	}
-}
-
-// WithCompareUnexportedFields causes unexported struct fields, like s in
-// T{s int}, to be compared when true. This does not work for comparing
-// error or Time types on unexported fields because methods on unexported
-// fields cannot be called.
-func WithCompareUnexportedFields(b bool) Opt {
-	return func(d *Differ) {
-		d.compareUnexportedFields = b
-	}
-}
-
-// WithCompareFunctions compares functions the same as reflect.DeepEqual:
-// only two nil functions are equal. Every other combination is not equal.
-// This is disabled by default because previous versions of this package
-// ignored functions. Enabling it can possibly report new diffs.
-func WithCompareFunctions(b bool) Opt {
-	return func(d *Differ) {
-		d.compareFunctions = b
-	}
-}
-
-// WithNilSlicesAreEmpty causes a nil slice to be equal to an empty slice.
-func WithNilSlicesAreEmpty(b bool) Opt {
-	return func(d *Differ) {
-		d.nilSlicesAreEmpty = b
-	}
-}
-
-// WithNilMapsAreEmpty causes a nil map to be equal to an empty map.
-func WithNilMapsAreEmpty(b bool) Opt {
-	return func(d *Differ) {
-		d.nilMapsAreEmpty = b
-	}
-}
-
-// WithNilPointersAreZero causes a nil pointer to be equal to a zero value.
-func WithNilPointersAreZero(b bool) Opt {
-	return func(d *Differ) {
-		d.nilPointersAreZero = b
-	}
-}
-
-// WithIgnoreSliceOrder causes Equal to ignore slice order so that
-// []int{1, 2} and []int{2, 1} are equal. Values of any type are supported and
-// compared the same as when order is not ignored. But values that are not
-// simple scalars, like structs and pointers, can be slow to compare in large
-// slices because each value might be compared to every other value.
-func WithIgnoreSliceOrder(b bool) Opt {
-	return func(d *Differ) {
-		d.ignoreSliceOrder = b
-	}
-}
-
-// WithInlineTesting makes Equal and Equalf call T.Errorf when diffs are found.
-// It also calls T.Helper to make the error report where it's called in the
-// unit test, not within Equal/Equalf. This option replaces a common pattern:
-//
-//	if diff := deep.Equal("foo", "bar"); diff != nil {
-//	    t.Error(diff)
-//	}
-//
-// Instead, when d is a Differ with inline testing:
-//
-//	d.Equal("foo", "bar")
-//
-// Or use Equalf to format the test failure output.
-func WithInlineTesting(i InlineTesting) Opt {
-	return func(d *Differ) { d.inline = i }
-}
-
-// InlineTesting is the value passed to WithInlineTesting. Only T is required,
-// and notice: it's the deep.T interface, and standard library testing.T
-// satisfies this interface. (The deep.T interface is necessary to test the
-// testing.)
-//
-// If specially formatted test failure output is not needed, deep.Testing
-// quickly instantiates an inline testing Differ.
-type InlineTesting struct {
-	T             T                 // *testing.T (required)
-	Fatal         bool              // call T.Errorf by default
-	DiffFormatter func(Diff) string // replaces DiffPlaceholder
-}
 
 // DiffPlaceholder is replaced by the formatted diff in the Equalf format.
 const DiffPlaceholder = `{diff}`
@@ -182,20 +32,19 @@ const DiffPlaceholder = `{diff}`
 // That is functionally equivalent to using the original package function:
 // deep.Equal(a, b), which is preserved because it's still widely used.
 type Differ struct {
-	compareFunctions        bool
-	compareUnexportedFields bool
+	inline                  InlineTesting
 	equalFuncs              map[reflect.Type]func(any, any) bool
 	floatPrecision          uint
-	ignoreSliceOrder        bool
-	skipUnorderedCounts     bool
-	logErrors               bool
 	maxDepth                uint
-	maxDiff                 uint
+	maxDiff                 int // -1=all, 0=1 (zero value Differ), >0=limit
+	timePrecision           time.Duration
+	compareFunctions        bool
+	compareUnexportedFields bool
+	ignoreSliceOrder        bool
+	logErrors               bool
 	nilMapsAreEmpty         bool
 	nilPointersAreZero      bool
 	nilSlicesAreEmpty       bool
-	timePrecision           time.Duration
-	inline                  InlineTesting
 }
 
 // NewDiffer creates a new Differ with default values if no options are given.
@@ -272,7 +121,7 @@ func (d Differ) Equalf(a, b any, format string, args ...any) Diff {
 
 	// Format the diff then interpolate with placeholder. Must also s/%/%%/g
 	// in the diff string so they're literal % in Errorf/Fatalf rather than
-	// direcctives.
+	// directives.
 	var s string
 	if d.inline.DiffFormatter != nil {
 		s = d.inline.DiffFormatter(diff)
@@ -300,15 +149,18 @@ func (d Differ) Equalf(a, b any, format string, args ...any) Diff {
 //
 // Some differences may not be found if an error occurs.
 func (d Differ) diff(a, b any) Diff {
-	// Keep comparing equal elements until we find a difference, even with a zero limit.
-	d.maxDiff = max(d.maxDiff, 1)
 	aVal := reflect.ValueOf(a)
 	bVal := reflect.ValueOf(b)
+	diffsAllowed := d.maxDiff
+	if diffsAllowed == 0 {
+		diffsAllowed = 1
+	}
 	c := &cmp{
-		conf:        d,
-		diff:        []string{},
-		buff:        []string{},
-		floatFormat: fmt.Sprintf("%%.%df", d.floatPrecision),
+		conf:         d,
+		diff:         []string{},
+		buff:         []string{},
+		floatFormat:  fmt.Sprintf("%%.%df", d.floatPrecision),
+		diffsAllowed: diffsAllowed,
 	}
 
 	// Can bypass full diff if both or only one operand is nil
@@ -345,11 +197,4 @@ func nilDiffValues(other any) (string, any) {
 	}
 	// Keep the existing diagnostic when the other value is non-nil.
 	return "<nil pointer>", other
-}
-
-// T is the subset of standard library testing.T that WithInlineTesting needs.
-type T interface {
-	Errorf(format string, args ...any)
-	Fatalf(format string, args ...any)
-	Helper()
 }

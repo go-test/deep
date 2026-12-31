@@ -151,6 +151,13 @@ func qualifiedTypeName(t reflect.Type) string {
 		return fmt.Sprintf("[%d]%s", t.Len(), qualifiedTypeName(t.Elem()))
 	case reflect.Map:
 		return "map[" + qualifiedTypeName(t.Key()) + "]" + qualifiedTypeName(t.Elem())
+	case reflect.Chan:
+		elem := qualifiedTypeName(t.Elem())
+		// Without parentheses, chan <-chan T would mean chan<- chan T.
+		if t.ChanDir() == reflect.BothDir && strings.HasPrefix(elem, "<-chan ") {
+			return "chan (" + elem + ")"
+		}
+		return t.ChanDir().String() + " " + elem
 	default:
 		return t.String()
 	}

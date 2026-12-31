@@ -84,6 +84,27 @@ func TestDiffer_WithEqualFuncUnordered(t *testing.T) {
 	}
 }
 
+func TestDiffer_WithEqualFuncCycle(t *testing.T) {
+	// Values that contain themselves must be reported by type because fmt
+	// would recurse forever trying to print them
+	type list []any
+	a := list{1, nil}
+	a[1] = a
+	b := list{2, nil}
+	b[1] = b
+
+	d := deep.NewDiffer(deep.WithEqualFunc(func(a, b list) bool { return a[0] == b[0] }))
+	want := "<deep_test.list> != <deep_test.list>"
+	if diff := d.Equal(a, b); len(diff) != 1 || diff[0] != want {
+		t.Fatalf("got diff %q, want [%q]", diff, want)
+	}
+
+	b[0] = 1
+	if diff := d.Equal(a, b); diff != nil {
+		t.Fatalf("lists with the same first value should match: %q", diff)
+	}
+}
+
 func TestDiffer_WithEqualFuncPrecedence(t *testing.T) {
 	original := deep.NewDiffer(deep.WithEqualFunc(strings.EqualFold))
 	copied := original

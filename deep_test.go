@@ -2132,6 +2132,23 @@ func TestEqualMethodOnPointerWithNilPointersAreZero(t *testing.T) {
 	}
 }
 
+func TestNilPointersAreZeroUnexportedEqual(t *testing.T) {
+	// The zero value that replaces a nil pointer is callable, but the other
+	// value is from an unexported field, so passing it to Equal would panic
+	type record struct{ at *time.Time }
+	now := time.Unix(5, 0)
+	d := deep.NewDiffer(deep.WithNilPointersAreZero(true), deep.WithCompareUnexportedFields(true))
+	if diff := d.Equal(record{}, record{&now}); diff == nil {
+		t.Error("nil and nonzero time should differ")
+	}
+	if diff := d.Equal(record{&now}, record{}); diff == nil {
+		t.Error("nonzero time and nil should differ")
+	}
+	if diff := d.Equal(record{}, record{&time.Time{}}); diff != nil {
+		t.Errorf("nil and zero time should be equal: %q", diff)
+	}
+}
+
 func TestSignedZero(t *testing.T) {
 	negativeZero := math.Copysign(0, -1)
 	for _, test := range []struct {

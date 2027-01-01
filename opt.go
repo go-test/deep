@@ -12,7 +12,9 @@ type Opt func(*Differ)
 // WithEqualFunc compares values of exactly T with equal, including nested
 // values. The function should define an equivalence relation. Existing Equal
 // methods and comparisons for errors take precedence. The last option for a
-// type wins. Unexported fields and nil pointers use their usual comparison.
+// type wins. Unexported fields and nil pointers use their usual comparison,
+// but if WithNilPointersAreZero is true and only one pointer is nil, equal is
+// called with a pointer to a zero value in its place.
 func WithEqualFunc[T any](equal func(a, b T) bool) Opt {
 	return func(d *Differ) {
 		if d.equalFuncs == nil {

@@ -210,6 +210,18 @@ func (c *cmp) equals(a, b reflect.Value, level uint) {
 		defer delete(c.active, visit)
 	}
 
+	// Replace a nil pointer with a pointer to a zero value so that everything
+	// below, like (*T).Equal, treats them the same (#104). This must be after
+	// the cycle check because a new pointer never matches one already visited,
+	// and after errors because calling Error on a zero value can panic.
+	if c.conf.nilPointersAreZero && aKind == reflect.Pointer {
+		if a.IsNil() && !b.IsNil() {
+			a = reflect.New(aType.Elem())
+		} else if b.IsNil() && !a.IsNil() {
+			b = reflect.New(bType.Elem())
+		}
+	}
+
 	if precision := c.conf.timePrecision; precision > 0 && aType == reflect.TypeFor[time.Time]() && a.CanInterface() && b.CanInterface() {
 		at := a.Interface().(time.Time).Truncate(precision)
 		bt := b.Interface().(time.Time).Truncate(precision)
@@ -219,27 +231,12 @@ func (c *cmp) equals(a, b reflect.Value, level uint) {
 		return
 	}
 
-	// Types with an Equal() method, like time.Time or net.IP, only if struct
-	// field is exported (CanInterface)
-	if eqFunc := c.equalMethod(a, b); eqFunc.IsValid() && eqFunc.CanInterface() {
-		// Handle https://github.com/go-test/deep/issues/15:
-		// Don't call T.Equal if the method is from an embedded struct, like:
-		//   type Foo struct { time.Time }
-		// First, we'll encounter Equal(Ttime, time.Time) but if we pass b
-		// as the 2nd arg we'll panic: "Call using pkg.Foo as type time.Time"
-		// As far as I can tell, there's no way to see that the method is from
-		// time.Time not Foo. So we check the type of the 1st (0) arg and skip
-		// unless it's b type. Later, we'll encounter the time.Time anonymous/
-		// embedded field and then we'll have Equal(time.Time, time.Time).
-		funcType := eqFunc.Type()
-		if funcType.NumIn() == 1 && funcType.In(0) == bType &&
-			funcType.NumOut() == 1 && funcType.Out(0).Kind() == reflect.Bool {
-			retVals := eqFunc.Call([]reflect.Value{b})
-			if !retVals[0].Bool() {
-				c.saveDiff(a, b)
-			}
-			return
+	// Types with an Equal method, like time.Time or net.IP
+	if m := c.equalMethod(a, b); m.IsValid() {
+		if !m.Call([]reflect.Value{b})[0].Bool() {
+			c.saveDiff(a, b)
 		}
+		return
 	}
 
 	if equal := c.conf.equalFuncs[aType]; equal != nil &&
@@ -261,9 +258,10 @@ func (c *cmp) equals(a, b reflect.Value, level uint) {
 		if bElem {
 			b = b.Elem()
 		}
-		// A nil interface has no concrete type. Only substitute a zero
-		// when comparing pointers, including pointers held in interfaces.
-		comparePointers := aKind == reflect.Pointer || a.Kind() == reflect.Pointer || b.Kind() == reflect.Pointer
+		// A nil interface has no concrete type. Only substitute a zero when
+		// the other interface holds a pointer. (Nil pointers not in interfaces
+		// were already replaced above.)
+		comparePointers := a.Kind() == reflect.Pointer || b.Kind() == reflect.Pointer
 		if c.conf.nilPointersAreZero && comparePointers && !a.IsValid() && b.IsValid() {
 			a = reflect.Zero(b.Type())
 		}
@@ -513,18 +511,47 @@ func (c *cmp) equals(a, b reflect.Value, level uint) {
 	}
 }
 
-// equalMethod returns the Equal method of a or the zero Value if a has none or
-// has to be dereferenced first: interfaces, nil pointers, and equal pointers.
-func (c *cmp) equalMethod(a, b reflect.Value) reflect.Value {
+// equalMethod returns the Equal method of a if it's safe and correct to call
+// a.Equal(b), else the zero Value. Values a and b must be the same type.
+func (c *cmp) equalMethod(a, b reflect.Value) (m reflect.Value) {
+	// Values from unexported fields can't be used to call methods. Check both
+	// because if one was a nil pointer replaced with a zero value, it's callable
+	// but the other might not be.
+	if !a.CanInterface() || !b.CanInterface() {
+		return
+	}
+
 	switch a.Kind() {
 	case reflect.Interface:
-		return reflect.Value{} // deref to the concrete value first
+		return // deref to the concrete value first
 	case reflect.Pointer:
 		if a.IsNil() || b.IsNil() || a.Pointer() == b.Pointer() {
-			return reflect.Value{}
+			return
 		}
 	}
-	return a.MethodByName("Equal")
+
+	equalMethod := a.MethodByName("Equal")
+	if !equalMethod.IsValid() {
+		return
+	}
+
+	// The signature must be func(T) bool where T is the type of a and b.
+	// This also handles https://github.com/go-test/deep/issues/15:
+	// Don't call T.Equal if the method is from an embedded struct, like:
+	//   type Foo struct { time.Time }
+	// First, we'll encounter Equal(time.Time) on Foo, but if we pass b as the
+	// arg we'll panic: "Call using pkg.Foo as type time.Time". As far as I can
+	// tell, there's no way to see that the method is from time.Time not Foo.
+	// So we check that the arg is b type. Later, we'll encounter the embedded
+	// time.Time field and then we'll have Equal(time.Time) on time.Time.
+	t := equalMethod.Type()
+	if t.NumIn() != 1 || t.In(0) != b.Type() ||
+		t.NumOut() != 1 || t.Out(0).Kind() != reflect.Bool {
+		return
+	}
+
+	m = equalMethod // success: a.Equal(b) works
+	return
 }
 
 // isNilElem reports whether v is a nil pointer or interface, including an

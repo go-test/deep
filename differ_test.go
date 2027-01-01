@@ -285,6 +285,45 @@ func TestDiffer_WithEqualFunc(t *testing.T) {
 	}
 }
 
+func TestDiffer_WithEqualFuncNilPointer(t *testing.T) {
+	calls := 0
+	equal := deep.WithEqualFunc(func(a, b *int) bool {
+		calls++
+		return *a == *b // panics if nil
+	})
+	var null *int
+	zero, one := 0, 1
+
+	// By default, nil pointers are not passed to the function
+	d := deep.NewDiffer(equal)
+	if diff := d.Equal(null, &zero); diff == nil {
+		t.Error("nil and zero should differ by default")
+	}
+	if calls != 0 {
+		t.Errorf("called %d times with a nil pointer, expected 0", calls)
+	}
+
+	// With NilPointersAreZero, a zero value is passed instead of nil
+	d = deep.NewDiffer(equal, deep.WithNilPointersAreZero(true))
+	for _, test := range []struct {
+		a, b *int
+		same bool
+	}{
+		{null, &zero, true},
+		{&zero, null, true},
+		{null, &one, false},
+		{&one, null, false},
+	} {
+		calls = 0
+		if diff := d.Equal(test.a, test.b); (diff == nil) != test.same {
+			t.Errorf("Equal(%v, %v): got diff %q, expected equal = %t", test.a, test.b, diff, test.same)
+		}
+		if calls != 1 {
+			t.Errorf("Equal(%v, %v): called %d times, expected 1", test.a, test.b, calls)
+		}
+	}
+}
+
 func TestDiffer_WithEqualFuncUnordered(t *testing.T) {
 	d := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), deep.WithEqualFunc(strings.EqualFold))
 	if diff := d.Equal([]any{"a", "B"}, []any{"b", "A"}); diff != nil {

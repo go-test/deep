@@ -2086,6 +2086,69 @@ func TestEqualMethodOnPointer(t *testing.T) {
 	}
 }
 
+func TestEqualMethodOnPointerWithNilPointersAreZero(t *testing.T) {
+	d := deep.NewDiffer(deep.WithNilPointersAreZero(true))
+	var absent *equalPointer
+	zero, value := &equalPointer{}, &equalPointer{id: 1}
+	type holder struct{ V *equalPointer }
+
+	for _, test := range []struct {
+		name string
+		a, b any
+		want string
+	}{
+		{"nil and value", absent, value, "&{0 0} != &{1 0}"},
+		{"value and nil", value, absent, "&{1 0} != &{0 0}"},
+		{"nil and zero", absent, zero, ""},
+		{"zero and nil", zero, absent, ""},
+		{"both nil", absent, absent, ""},
+		{"struct field", holder{nil}, holder{value}, "V: &{0 0} != &{1 0}"},
+		{"map", map[string]any{"k": value}, map[string]any{"k": absent}, "map[k]: &{1 0} != &{0 0}"},
+		// Equal ignores Note even though it's exported.
+		{"ignored field", (*equalPointerExported)(nil), &equalPointerExported{Note: 1}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := strings.Join(d.Equal(test.a, test.b), "; "); got != test.want {
+				t.Errorf("got diff %q, want %q", got, test.want)
+			}
+		})
+	}
+
+	// Both registered functions would hide the difference in id.
+	d = deep.NewDiffer(
+		deep.WithNilPointersAreZero(true),
+		deep.WithEqualFunc(func(*equalPointer, *equalPointer) bool { return true }),
+		deep.WithEqualFunc(func(equalPointer, equalPointer) bool { return true }),
+	)
+	if d.Equal(absent, value) == nil || d.Equal(value, absent) == nil {
+		t.Error("(*equalPointer).Equal should take precedence over WithEqualFunc")
+	}
+
+	// An unexported pointer field can't be passed to Equal, so compare its fields.
+	type hidden struct{ v *equalPointer }
+	d = deep.NewDiffer(deep.WithNilPointersAreZero(true), deep.WithCompareUnexportedFields(true))
+	if diff := d.Equal(hidden{}, hidden{&equalPointer{note: 1}}); len(diff) != 1 || diff[0] != "v.note: 0 != 1" {
+		t.Errorf("unexpected diff for unexported field: %v", diff)
+	}
+}
+
+func TestNilPointersAreZeroUnexportedEqual(t *testing.T) {
+	// The zero value that replaces a nil pointer is callable, but the other
+	// value is from an unexported field, so passing it to Equal would panic
+	type record struct{ at *time.Time }
+	now := time.Unix(5, 0)
+	d := deep.NewDiffer(deep.WithNilPointersAreZero(true), deep.WithCompareUnexportedFields(true))
+	if diff := d.Equal(record{}, record{&now}); diff == nil {
+		t.Error("nil and nonzero time should differ")
+	}
+	if diff := d.Equal(record{&now}, record{}); diff == nil {
+		t.Error("nonzero time and nil should differ")
+	}
+	if diff := d.Equal(record{}, record{&time.Time{}}); diff != nil {
+		t.Errorf("nil and zero time should be equal: %q", diff)
+	}
+}
+
 func TestSignedZero(t *testing.T) {
 	negativeZero := math.Copysign(0, -1)
 	for _, test := range []struct {

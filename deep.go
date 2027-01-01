@@ -793,6 +793,7 @@ func (c *cmp) isEqual(a, b reflect.Value, level uint) bool {
 	}
 	c2.conf.logErrors = false
 	c2.equals(a, b, level)
+	c.floatFormat = c2.floatFormat // reuse the format across unordered slice pairs
 	return c2.diff == nil
 }
 
@@ -859,6 +860,9 @@ func (c *cmp) equalFloat(a, b float64) bool {
 
 	// Round to FloatPrecision decimal places, as for issue 30. Formatting
 	// keeps the sign even when both values round to zero (e.g. -0.0 and 0.0).
+	if c.floatFormat == "" {
+		c.floatFormat = fmt.Sprintf("%%.%df", c.conf.floatPrecision)
+	}
 	x := fmt.Sprintf(c.floatFormat, a)
 	y := fmt.Sprintf(c.floatFormat, b)
 	return x == y || (strings.Trim(x, "-0.") == "" && strings.Trim(y, "-0.") == "")

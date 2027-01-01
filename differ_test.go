@@ -501,3 +501,42 @@ func TestEqualfRepeatedPlaceholder(t *testing.T) {
 		t.Errorf("got %q, want %q", got, want)
 	}
 }
+
+func TestDifferFloatPrecisionInUnorderedRecords(t *testing.T) {
+	type record struct{ Score float64 }
+	a := []record{{1.111}, {2.222}}
+	b := []record{{2.223}, {1.112}}
+	for _, precision := range []uint{2, 3} {
+		d := deep.NewDiffer(deep.WithFloatPrecision(precision), deep.WithIgnoreSliceOrder(true))
+		if diff := d.Equal(a, b); (diff == nil) != (precision == 2) {
+			t.Errorf("precision %d: unexpected diff %v", precision, diff)
+		}
+	}
+}
+
+func BenchmarkDifferFloatFormat(b *testing.B) {
+	d := deep.NewDiffer(deep.WithFloatPrecision(2))
+	record := struct {
+		ID    int
+		Label string
+	}{1, "ok"}
+	for _, tc := range []struct {
+		name string
+		a, b any
+	}{
+		{"integer", 42, 42},
+		{"string", "hello", "hello"},
+		{"exact", 3.25, 3.25},
+		{"rounded", 3.251, 3.252},
+		{"struct", record, record},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for i := 0; i < b.N; i++ {
+				if diff := d.Equal(tc.a, tc.b); diff != nil {
+					b.Fatal(diff)
+				}
+			}
+		})
+	}
+}

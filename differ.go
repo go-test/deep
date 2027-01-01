@@ -159,7 +159,6 @@ func (d Differ) diff(a, b any) Diff {
 		conf:         d,
 		diff:         []string{},
 		buff:         []string{},
-		floatFormat:  fmt.Sprintf("%%.%df", d.floatPrecision),
 		diffsAllowed: diffsAllowed,
 	}
 

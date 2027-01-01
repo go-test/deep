@@ -838,6 +838,22 @@ func qualifiedTypeName(t reflect.Type) string {
 		return "[]" + qualifiedTypeName(t.Elem())
 	case reflect.Array:
 		return fmt.Sprintf("[%d]%s", t.Len(), qualifiedTypeName(t.Elem()))
+	case reflect.Struct:
+		if t.NumField() == 0 {
+			return t.String()
+		}
+		fields := make([]string, t.NumField())
+		for i := range fields {
+			f := t.Field(i)
+			fields[i] = qualifiedTypeName(f.Type)
+			if !f.Anonymous {
+				fields[i] = f.Name + " " + fields[i]
+			}
+			if f.Tag != "" {
+				fields[i] += fmt.Sprintf(" %q", f.Tag)
+			}
+		}
+		return "struct { " + strings.Join(fields, "; ") + " }"
 	case reflect.Map:
 		return "map[" + qualifiedTypeName(t.Key()) + "]" + qualifiedTypeName(t.Elem())
 	case reflect.Chan:

@@ -225,6 +225,23 @@ func TestWrappedTypeMismatch(t *testing.T) {
 			(chan (<-chan v1.Error))(nil), (chan (<-chan v2.Error))(nil),
 			"chan (<-chan " + v1Name + ") != chan (<-chan " + v2Name + ")",
 		},
+		{
+			struct{ Err *v1.Error }{}, struct{ Err *v2.Error }{},
+			"struct { Err *" + v1Name + " } != struct { Err *" + v2Name + " }",
+		},
+		{
+			struct {
+				v1.Error
+				ID   int `json:"id"`
+				Meta struct{}
+			}{},
+			struct {
+				v2.Error
+				ID   int `json:"id"`
+				Meta struct{}
+			}{},
+			"struct { " + v1Name + `; ID int "json:\"id\""; Meta struct {} } != struct { ` + v2Name + `; ID int "json:\"id\""; Meta struct {} }`,
+		},
 		{[]v1.Error{}, []int{}, "[]deeptest.Error != []int"},
 	} {
 		if got := deep.Equal(tc.a, tc.b); !reflect.DeepEqual(got, []string{tc.want}) {

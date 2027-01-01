@@ -658,12 +658,34 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level uint) {
 		return v
 	}
 
+	// With NilPointersAreZero, nil can match both new(int) and new(bool),
+	// but those pointers can't match each other. Keep nils separate per side
+	// and match them last, so even two nils don't pair up prematurely.
+	// Without pointers, keep the ordinary scalar counts and diff order.
+	hasPointer := func(s reflect.Value) bool {
+		for i := range s.Len() {
+			if s.Index(i).Elem().Kind() == reflect.Pointer {
+				return true
+			}
+		}
+		return false
+	}
+	deferNils := c.conf.nilPointersAreZero && a.Type().Elem().Kind() == reflect.Interface &&
+		(hasPointer(a) || hasPointer(b))
+	var nils [2]*sliceValue
+
 	// One entry per unique value if it can be a map key, else one entry per
 	// occurrence because there's no key to find an existing entry. In order
 	// seen so diffs are deterministic.
 	var values []*sliceValue
 	seen := map[any]*sliceValue{}
-	get := func(v reflect.Value) (u *sliceValue) {
+	get := func(v reflect.Value, side int) (u *sliceValue) {
+		if deferNils && v.IsNil() {
+			if nils[side] == nil {
+				nils[side] = &sliceValue{v: v}
+			}
+			return nils[side]
+		}
 		// Check the value, not its type, because a comparable type like
 		// struct{ V any } is not comparable if V is a slice. And values
 		// from unexported fields cannot be map keys because Interface panics.
@@ -695,10 +717,15 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level uint) {
 	// that are ==: they have the same entry, and it has aCount == bCount if
 	// the value occurs the same number of times in both slices.
 	for i := range a.Len() {
-		get(a.Index(i)).aCount++
+		get(a.Index(i), 0).aCount++
 	}
 	for i := range b.Len() {
-		get(b.Index(i)).bCount++
+		get(b.Index(i), 1).bCount++
+	}
+	for _, u := range nils {
+		if u != nil {
+			values = append(values, u)
+		}
 	}
 
 	// Match remaining values that aren't scalar. Scalars excluded because
@@ -798,8 +825,8 @@ func (c *cmp) isEqual(a, b reflect.Value, level uint) bool {
 
 // isScalar returns true if v is a scalar value that can be compared with ==.
 // Floats, although scalar, are not because of float precision, and neither
-// are types with methods because of Equal. A nil interface is scalar because
-// there's no value to compare. (NilPointersAreZero applies only to pointers.)
+// are types with methods because of Equal. Nil interfaces that can match
+// pointers are handled separately by compareSlicesUnordered.
 func isScalar(v reflect.Value) bool {
 	switch v.Kind() {
 	case reflect.Interface:

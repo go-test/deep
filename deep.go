@@ -234,6 +234,15 @@ func (c *cmp) equals(a, b reflect.Value, level uint) {
 		funcType := eqFunc.Type()
 		if funcType.NumIn() == 1 && funcType.In(0) == bType &&
 			funcType.NumOut() == 1 && funcType.Out(0).Kind() == reflect.Bool {
+			// Dereferencing first would lose (*T).Equal(*T) (#104).
+			// Substitute only for a matching method so WithEqualFunc
+			// still skips nil pointers when the signature doesn't match.
+			if aKind == reflect.Pointer && a.IsNil() {
+				a = reflect.New(aType.Elem())
+				eqFunc = a.MethodByName("Equal") // bind to the new receiver
+			} else if bKind == reflect.Pointer && b.IsNil() {
+				b = reflect.New(bType.Elem())
+			}
 			retVals := eqFunc.Call([]reflect.Value{b})
 			if !retVals[0].Bool() {
 				c.saveDiff(a, b)
@@ -514,13 +523,19 @@ func (c *cmp) equals(a, b reflect.Value, level uint) {
 }
 
 // equalMethod returns the Equal method of a or the zero Value if a has none or
-// has to be dereferenced first: interfaces, nil pointers, and equal pointers.
+// has to be dereferenced first.
 func (c *cmp) equalMethod(a, b reflect.Value) reflect.Value {
 	switch a.Kind() {
 	case reflect.Interface:
 		return reflect.Value{} // deref to the concrete value first
 	case reflect.Pointer:
-		if a.IsNil() || b.IsNil() || a.Pointer() == b.Pointer() {
+		if a.Pointer() == b.Pointer() {
+			return reflect.Value{}
+		}
+		// Allow lookup on a nil pointer only when we can substitute a
+		// zero value. Leave errors to the existing error comparison.
+		if (a.IsNil() || b.IsNil()) && (!c.conf.nilPointersAreZero ||
+			!a.CanInterface() || !b.CanInterface() || a.Type().Implements(errorType)) {
 			return reflect.Value{}
 		}
 	}

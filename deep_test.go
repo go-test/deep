@@ -2646,3 +2646,42 @@ func TestNilPointersAreZeroWithInterfaceValues(t *testing.T) {
 		t.Errorf("unexpected difference for nil pointer: %v", diff)
 	}
 }
+
+func TestCyclicPointerDiff(t *testing.T) {
+	m := map[string]any{}
+	m["self"] = m
+	s := make([]any, 1)
+	s[0] = s
+
+	t.Run("map", func(t *testing.T) {
+		d := deep.NewDiffer(deep.WithEqualFunc(func(*map[string]any, *map[string]any) bool { return false }))
+		got := d.Equal(&m, &map[string]any{})
+		want := []string{"<*map[string]interface {}> != &map[]"}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("unordered slice", func(t *testing.T) {
+		got := deep.Equal([]*[]any{&s}, []*[]any{}, deep.FLAG_IGNORE_SLICE_ORDER)
+		want := []string{"(unordered) slice[]=<*[]interface {}>: value count: 1 != 0"}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("nested pointer", func(t *testing.T) {
+		// fmt prints the nested pointer as an address without expanding the map.
+		got := deep.Equal([]*[]any{&[]any{&m}}, []*[]any{}, deep.FLAG_IGNORE_SLICE_ORDER)
+		want := []string{fmt.Sprintf("(unordered) slice[]=&[%p]: value count: 1 != 0", &m)}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+	t.Run("pointer to interface", func(t *testing.T) {
+		var v any = m
+		got := deep.Equal([]*any{&v}, []*any{}, deep.FLAG_IGNORE_SLICE_ORDER)
+		want := []string{fmt.Sprintf("(unordered) slice[]=%p: value count: 1 != 0", &v)}
+		if !slices.Equal(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	})
+}

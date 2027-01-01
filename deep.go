@@ -597,17 +597,26 @@ func (c *cmp) saveDiff(aval, bval any) {
 	}
 }
 
-// safeDiffValue replaces a cyclic map or slice with its type because fmt
-// would recurse forever formatting it.
+// safeDiffValue replaces a value containing a cyclic map or slice with its
+// type because fmt would recurse forever formatting it.
 func safeDiffValue(v any) any {
 	rv, ok := v.(reflect.Value)
 	if !ok {
 		rv = reflect.ValueOf(v)
 	}
-	if rv.Kind() == reflect.Interface && !rv.IsNil() {
-		rv = rv.Elem()
+	// fmt expands a top-level pointer to a composite value, but prints
+	// nested pointers as addresses. Check only the first indirection.
+	value := rv
+	if rv.Kind() == reflect.Pointer {
+		switch elem := rv.Elem(); elem.Kind() {
+		case reflect.Array, reflect.Slice, reflect.Struct, reflect.Map:
+			value = elem
+		}
 	}
-	if hasCycle(rv, map[sliceOrMap]bool{}) {
+	if hasCycle(value, map[sliceOrMap]bool{}) {
+		if rv.Kind() == reflect.Interface {
+			rv = rv.Elem()
+		}
 		return fmt.Sprintf("<%s>", rv.Type())
 	}
 	return v

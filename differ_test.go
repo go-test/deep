@@ -331,6 +331,23 @@ func TestDiffer_WithEqualFuncUnordered(t *testing.T) {
 	}
 }
 
+func TestDiffer_WithEqualFuncUnorderedSignedZero(t *testing.T) {
+	sameBits := deep.WithEqualFunc(func(a, b float64) bool {
+		return math.Float64bits(a) == math.Float64bits(b)
+	})
+	negative := math.Copysign(0, -1)
+	d := deep.NewDiffer(deep.WithIgnoreSliceOrder(true), sameBits)
+	if diff := d.Equal([]float64{0}, []float64{negative}); diff == nil {
+		t.Error("custom comparison should distinguish signed zeros")
+	}
+	if diff := d.Equal([]any{negative, 0.0}, []any{0.0, 0.0}); diff == nil {
+		t.Error("custom comparison should apply inside interfaces")
+	}
+	if diff := d.Equal([]float64{negative, 0}, []float64{0, negative}); diff != nil {
+		t.Errorf("reordered signed zeros should match: %v", diff)
+	}
+}
+
 func TestDiffer_WithEqualFuncCycle(t *testing.T) {
 	// Values that contain themselves must be reported by type because fmt
 	// would recurse forever trying to print them

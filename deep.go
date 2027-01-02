@@ -695,21 +695,16 @@ func (c *cmp) compareSlicesUnordered(a, b reflect.Value, level uint) {
 		// struct{ V any } is not comparable if V is a slice. And values
 		// from unexported fields cannot be map keys because Interface panics.
 		if v.CanInterface() && v.Comparable() {
-			// v can be a map key; return early if already seen
-			if u = seen[v.Interface()]; u != nil {
-				return u
+			value := elem(v)
+			custom := c.conf.equalFuncs[v.Type()] != nil || c.conf.equalFuncs[value.Type()] != nil
+			// A custom comparison can be stricter than ==. For example, a
+			// bitwise float comparison distinguishes +0 and -0, but a map
+			// treats them as one key. Keep distinct values for pairwise matching.
+			if u = seen[v.Interface()]; u != nil && (!custom || c.isEqual(u.v, v, level+1)) {
+				return
 			}
 
-			// First time seeing v; save it to map and to values (below)
-			// A custom comparison on the element or its concrete value
-			// can match values that differ under ==.
-			value := elem(v)
-			u = &sliceValue{
-				v: v,
-				scalar: isScalar(value) &&
-					c.conf.equalFuncs[v.Type()] == nil &&
-					c.conf.equalFuncs[value.Type()] == nil,
-			}
+			u = &sliceValue{v: v, scalar: !custom && isScalar(value)}
 			seen[v.Interface()] = u
 		} else {
 			u = &sliceValue{v: v} // v can't be a map key, save to values

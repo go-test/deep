@@ -867,6 +867,29 @@ func qualifiedTypeName(t reflect.Type) string {
 		return fmt.Sprintf("[%d]%s", t.Len(), qualifiedTypeName(t.Elem()))
 	case reflect.Map:
 		return "map[" + qualifiedTypeName(t.Key()) + "]" + qualifiedTypeName(t.Elem())
+	case reflect.Func:
+		in := make([]string, t.NumIn())
+		for i := range in {
+			if t.IsVariadic() && i == len(in)-1 {
+				// Reflect exposes the variadic parameter as a slice.
+				in[i] = "..." + qualifiedTypeName(t.In(i).Elem())
+			} else {
+				in[i] = qualifiedTypeName(t.In(i))
+			}
+		}
+		sig := "func(" + strings.Join(in, ", ") + ")"
+		out := make([]string, t.NumOut())
+		for i := range out {
+			out[i] = qualifiedTypeName(t.Out(i))
+		}
+		switch len(out) {
+		case 0:
+			return sig
+		case 1:
+			return sig + " " + out[0]
+		default:
+			return sig + " (" + strings.Join(out, ", ") + ")"
+		}
 	case reflect.Chan:
 		elem := qualifiedTypeName(t.Elem())
 		// Without parentheses, chan <-chan T would mean chan<- chan T.

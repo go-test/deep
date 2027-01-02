@@ -1751,6 +1751,41 @@ func Test_Slices_Unordered(t *testing.T) {
 		check(t, equal([]any{nil, 1}, []any{1}), "(unordered) slice[]=<nil>: value count: 1 != 0")
 	})
 
+	t.Run("nil interfaces and pointers", func(t *testing.T) {
+		opt := deep.WithNilPointersAreZero(true)
+		for _, p := range []*int{nil, new(int)} {
+			a, b := []any{nil}, []any{p}
+			check(t, equal(a, b, opt))
+			check(t, equal(b, a, opt))
+			if equal(a, b) == nil {
+				t.Error("nil interface matched a pointer without NilPointersAreZero")
+			}
+		}
+		one := 1
+		if equal([]any{nil}, []any{&one}, opt) == nil {
+			t.Error("nil interface matched a pointer to a nonzero value")
+		}
+
+		// Only the nil interface can match the *bool. Don't use it up
+		// matching the *int, or even another nil interface, first.
+		a := []any{nil, new(int)}
+		for _, b := range [][]any{{new(int), new(bool)}, {nil, new(bool)}} {
+			check(t, equal(a, b, opt))
+			check(t, equal(b, a, opt))
+		}
+		check(t, equal([]any{nil, nil}, []any{new(int)}, opt),
+			"(unordered) slice[]=<nil>: value count: 2 != 1")
+		check(t, equal([]any{new(int)}, []any{nil, nil}, opt),
+			"(unordered) slice[]=<nil>: value count: 1 != 2")
+		check(t, equal([]any{nil, nil, nil}, []any{nil, new(int)}, opt),
+			"(unordered) slice[]=<nil>: value count: 3 != 2")
+		check(t, equal([]any{nil, 1}, []any{new(int), 2}, opt, deep.WithMaxDiff(1)),
+			"(unordered) slice[]=1: value count: 1 != 0")
+
+		type hidden struct{ items []any }
+		check(t, equal(hidden{a}, hidden{[]any{nil, new(bool)}}, opt, deep.WithCompareUnexportedFields(true)))
+	})
+
 	t.Run("interface field holding slice", func(t *testing.T) {
 		type item struct{ Payload any }
 		check(t, equal([]item{{1}, {"x"}}, []item{{"x"}, {1}}))
